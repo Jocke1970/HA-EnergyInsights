@@ -1,6 +1,6 @@
 # Roadmap — full electricity cost engine
 
-2026-12-12 — b1 implemented for development and local validation. Baseline `2026.10.1b4`. Development version `2026.12.0b1` awaits review and release approval.
+2026-12-12 — Beta `2026.12.0b1` approved for HACS testing after successful CI. Baseline `2026.10.1b4`.
 
 ## Scope and principles
 
@@ -21,7 +21,7 @@
 - [x] Optional direct/submeter agreement, measured energy share and independent retail/grid/demand fee allocations by percentage or monthly amount.
 - [x] Setup and reconfiguration in Swedish and English. Unknown values stay blank. Legacy sources work without a contract.
 - [x] Versioned config entry data, one update after validation, lazy initialization and disk reload test. See [HANDOFF.md](HANDOFF.md) for storage details.
-- [ ] Review CI for the new revision. After approval, smoke-test the HACS prerelease with a legacy installation and a new entry.
+- [ ] Smoke-test the HACS prerelease with a legacy installation and a new entry.
 
 ### b2 — cost engine and tariff history
 - [ ] Pure calculation functions with unit normalization, explicit VAT treatment and cost breakdown.

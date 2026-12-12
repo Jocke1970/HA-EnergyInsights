@@ -1,6 +1,6 @@
 # Development handoff — 2026-12-12
 
-Development version `2026.12.0b1` is unreleased. The starting revision on `dev` was `ac3260d` (`2026.10.1b4`, GitHub Validate succeeded). Release approval and green CI for the new revision are still required before promotion. Use only a HACS prerelease for live testing.
+The maintainer approved beta `2026.12.0b1`. The starting revision on `dev` was `ac3260d` (`2026.10.1b4`, GitHub Validate succeeded). The implementation is in `ea690a0`. Promotion requires green CI on the release revision. Use only a HACS prerelease for live testing.
 
 ## Contract configuration
 
@@ -28,7 +28,7 @@ Local checks passed for 10 model tests, 6 HA tests and 3 card tests, plus compil
 
 ## Remaining checks and scope
 
-- After approval, verify both languages, restart persistence, legacy gross/net sources, month selection, forecast, monthly history and quarter-hour price extrema on a HACS prerelease. Check loader caching and the main and standalone history cards with old and current IDs. Canonical IDs are `sensor.energy_insights_statistik` and `select.energy_insights_period`.
+- Verify both languages, restart persistence, legacy gross/net sources, month selection, forecast, monthly history and quarter-hour price extrema on a HACS prerelease. Check loader caching and the main and standalone history cards with old and current IDs. Canonical IDs are `sensor.energy_insights_statistik` and `select.energy_insights_period`.
 - b2 will introduce opt-in calculations. Audit source composition first to avoid double counting. Verify tax rates against official sources and preserve finalized costs. Existing external cost sensors remain authoritative.
 - The tenant meter includes a pool without separate measurement. Do not infer a pool deduction or property-wide demand charge. Providers, tariffs, fuse and allocations remain unknown until confirmed.
 - The live HA_Garaget CSV migration is unverified. Keep the live archive authoritative. See [ROADMAP.md](ROADMAP.md) for later milestones.
