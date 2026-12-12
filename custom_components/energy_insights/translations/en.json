@@ -189,5 +189,59 @@
         "manual": "Manual"
       }
     }
+  },
+  "services": {
+    "migrate_archive": {
+      "name": "Migrate monthly archive",
+      "description": "Verify and back up the archive. Keep the original file and leave Python archiving disabled.",
+      "fields": {
+        "confirm_stopped": {
+          "name": "All legacy writers have stopped",
+          "description": "Confirm that no automation or other process can write to either CSV."
+        },
+        "legacy_automation": {
+          "name": "Legacy archive automation",
+          "description": "Select the disabled automation. It must be off with no active runs."
+        },
+        "retired": {
+          "name": "Automation permanently retired",
+          "description": "Only if the legacy automation no longer exists. Leave the automation field empty in this case."
+        },
+        "layout": {
+          "name": "Verified CSV layout",
+          "description": "Specify the columns, units and number format from the migration guide."
+        }
+      }
+    },
+    "enable_archive": {
+      "name": "Enable monthly archiving",
+      "description": "Archive closed months from the next update, including missed months with complete data.",
+      "fields": {
+        "confirm_stopped": {
+          "name": "All legacy writers have stopped",
+          "description": "Confirm that no automation or other process can write to either CSV."
+        },
+        "legacy_automation": {
+          "name": "Legacy archive automation",
+          "description": "Select the disabled automation. It must be off with no active runs."
+        },
+        "retired": {
+          "name": "Automation permanently retired",
+          "description": "Only if the legacy automation no longer exists. Leave the automation field empty in this case."
+        }
+      }
+    },
+    "disable_archive": {
+      "name": "Disable monthly archiving",
+      "description": "Stop Python archiving and keep all files."
+    }
+  },
+  "exceptions": {
+    "archive_unavailable": {
+      "message": "Exactly one loaded Energy Insights entry is required."
+    },
+    "archive_failed": {
+      "message": "Archive action failed ({reason}). Check the archive diagnostics."
+    }
   }
 }

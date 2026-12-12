@@ -1,6 +1,14 @@
 # Development handoff — 2026-12-12
 
-Development target `2026.12.0b4` on `dev`. Baseline `f5322d3` is the published HACS prerelease `v2026.12.0b3`. No approval to promote b4 or change main.
+Baseline `98831fb` is the published HACS prerelease [v2026.12.0b4](https://github.com/Jocke1970/HA-EnergyInsights/releases/tag/v2026.12.0b4). The maintainer installed and approved the restored two-column layout, monthly graphs without unnecessary scrolling and the price record start date. Freeze the UI. No b5 release or main promotion is approved.
+
+## b5 archive work in progress
+
+- Read [the Swedish HA OS guide](ARCHIVE.md) before any migration. The preliminary HA_Garaget/dev implementation, file moves, legacy cost formulas and real CSV layout remain unverified. GitHub returned 404 for the repository and 403 for Git access. The received specification ends during section 8. Keep all four version strings at b4 until the work is complete.
+- The admin services in `archive_services.py` separate copy/verification from enablement. No automatic migration or change to the existing writer. The operator must stop all external processes. An automation guard checks off and zero running actions. The directory lock only coordinates cooperating processes. Do not run both archive systems.
+- `archive_files.py` uses fixed paths, SHA-256 backups, temporary files, fsync, no-clobber publication for the first copy and atomic replacement for validated appends. Earlier rows and the original stay intact. `archive_csv.py` currently requires an explicitly mapped UTF-8 header. Test layouts are synthetic. Do not deploy them as the reference layout.
+- `archive.py` records opt-in, source bindings, fingerprints and pending byte-image digest in a separate per-entry HA Store. Restart accepts only the previous or intended image. `archive_month.py` checks hourly coverage for missing closed local months. The coordinator tries at most one month per tick, independent of dashboard period. Missing months can be appended out of chronological order. Confirm that all readers key by month. When caught up, a daily integrity check needs no additional Recorder queries or writes.
+- Sensor attribute `archive` exposes status outside Recorder and the card. Monitor CPU, Recorder, disk, boot and the next month change on the Pi. Keep CE, existing totals, utility meters, price sources, power and energy sources intact.
 
 ## b3 runtime observations
 
@@ -15,7 +23,7 @@ The maintainer visually reviewed matching frontend and backend version 2026.12.0
 
 At about 500 px the tiles and summaries stacked and four months required scrolling. December selection labelled annual price data as starting December 1, despite a low of −0.07 SEK/kWh on October 5 at 22:00, a configured September 1 start and 103 cache days. The b3 label used the selected consumption period. The price queries were already scoped to the current year and configured history. The b4 sensor reports actual observed price dates independently for both sources. See [price record dates](COST_ENGINE.md#price-record-dates).
 
-**Still open** — Verify the b4 layout and dates in live HA, reconcile actual invoices, test a real restart and investigate energy gaps and performance. The observed cutoffs alone cannot explain the entire energy difference.
+**Still open** — Reconcile actual invoices, test a real restart and investigate energy gaps and performance. The observed cutoffs alone cannot explain the entire energy difference.
 
 ## b2 runtime observations
 
@@ -52,7 +60,7 @@ node --check custom_components/energy_insights/frontend/energy-insights-card.js
 node --test tests/test_card.mjs
 ```
 
-Local checks passed for 29 model and calculation tests, 23 HA tests and 14 card tests, plus compilation, JSON, JavaScript syntax and version synchronization. HA tests use real config entry storage in a temporary directory, with platform setup and scheduled reload mocked. Recorder statistics, prices and meter readings are synthetic. Reload tests use fresh Store instances. Card tests use simulated entity states and events.
+Local checks passed for 45 standalone Python tests, 34 HA tests and 14 card tests (66 existing and 27 new), plus compilation, JSON, JavaScript syntax and version synchronization. HA tests use real config entry storage in a temporary directory, with platform setup and scheduled reload mocked. Recorder statistics, prices and meter readings are synthetic. Reload tests use fresh Store instances. Card tests use simulated entity states and events.
 
 The separate browser job runs `python tests/browser/check_layout.py <screenshot-directory>` with Playwright and local Chrome or Chromium. It exercises 300, 360, 400, 450, 480, 500, 520, 600 and 880 px in light and dark themes for all four modes. It checks sizing, four visible months from 480 px, 18-month scrolling, independent offsets after a sensor refresh, keyboard interaction and open sections. The CI artifact `card-screenshots` contains 500 px examples from synthetic states and mock icons. This dependency is for tests only.
 
@@ -62,7 +70,7 @@ The b3 benchmark with a synthetic ten-year UTC archive (3,652 daily records) pro
 
 - Review the existing CI warning about older action versions targeting Node 20. The workflow runner currently uses Node 24 for them.
 
-- After approval, use a HACS prerelease for live b4 checks. Verify loader caching, both languages, mobile and desktop themes, VAT switching, month and year selection, current-month forecasts, quarter-hour price records and standalone history. Test both migrated and old IDs. Canonical IDs are `sensor.energy_insights_statistik` and `select.energy_insights_period`.
+- Use approved HACS prereleases for future regression checks. Verify loader caching, both languages, mobile and desktop themes, VAT switching, month and year selection, current-month forecasts, quarter-hour price records and standalone history. Test both migrated and old IDs. Canonical IDs are `sensor.energy_insights_statistik` and `select.energy_insights_period`.
 - On the Pi compare the same local period, meter, cutoffs, missing buckets and live overrides for both energy readings. Measure duration, Recorder queries and writes for month and year refreshes. Verify config and archived amounts after an actual restart and month rollover. Reconcile fees, VAT and allocations with real invoices. Keep peak-based tariffs for b6. Verify tax rates before extending automatic coverage beyond 2027.
 - The tenant meter includes a pool without separate measurement. Do not infer a pool deduction or property-wide demand charge. Providers, tariffs, fuse and allocations remain unknown until confirmed.
-- The live HA_Garaget CSV migration is deferred to b5 and remains unverified. Keep the live archive authoritative. See [ROADMAP.md](ROADMAP.md) for later milestones.
+- Live HA_Garaget migration remains unverified. Keep the live archive authoritative. See [ROADMAP.md](ROADMAP.md) for later milestones.

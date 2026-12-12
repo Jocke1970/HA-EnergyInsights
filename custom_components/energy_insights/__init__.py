@@ -11,6 +11,7 @@ from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.typing import ConfigType
 
+from .archive_services import register_archive_services
 from .const import VERSION
 from .coordinator import EnergyInsightsCoordinator
 
@@ -35,6 +36,7 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
         ]
     )
     add_extra_js_url(hass, _LOADER_URL)
+    register_archive_services(hass)
     return True
 
 

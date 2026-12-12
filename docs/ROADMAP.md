@@ -1,6 +1,6 @@
 # Roadmap — full electricity cost engine
 
-2026-12-12 — Development version `2026.12.0b4` builds on HACS prerelease `2026.12.0b3`. No b4 release approved.
+2026-12-12 — HACS prerelease `2026.12.0b4` approved in HA. The b5 archive work is in progress with the UI frozen.
 
 ## Scope and principles
 
@@ -47,10 +47,12 @@
 - [x] Fit four months at 480–500 px. Keep individual scroll offsets and show shared status once per chart. Keep legacy and CE presentation separate.
 - [x] Derive the first observed price date from the same data used for annual extrema. Test both price sources, gaps and local year rollover.
 - [x] Exercise the four cost modes across nine widths and two themes in Chromium with simulated HA data.
-- [ ] On an approved HACS prerelease, verify actual Lovelace widths, price dates, month selection, scrolling and touch interaction.
+- [x] Maintainer approved HACS b4 in HA, including the two-column layout, history scrolling and price history start.
 
 ### b5 — archive and legacy cleanup
-- [ ] Coordinate prepared HA_Garaget/dev migration to /config/energy_insights/el_manadsarkiv.csv.
+- [x] Implement separate admin migration, enable and disable actions. Keep files outside HACS. Test interrupted writes, missing months, restart and diagnostics on synthetic data.
+- [x] Document the [dependency inventory, safety checks and rollback](ARCHIVE.md) from the Energy Insights side.
+- [ ] Inspect HA_Garaget/dev migration, actual paths, writer, readers, CSV layout and both external cost formulas. Verify one new row against the original method before rollout.
 - [ ] Use actual live CSV as source, not stale repository copy; stop writer during migration, back up, compare checksums and verify months; do not overwrite differing files.
 - [ ] Preserve existing CSV schema/history; design optional versioned cost-component exports separately.
 - [ ] Verify next archive write, then retire old package/script only after Python parity and dependency audit.

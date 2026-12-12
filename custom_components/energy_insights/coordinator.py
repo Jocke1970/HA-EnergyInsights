@@ -18,6 +18,7 @@ from homeassistant.helpers.storage import Store
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
 from homeassistant.util import dt as dt_util
 
+from .archive import MonthlyArchive
 from .const import (
     CONF_CONTRACT_HISTORY,
     CONF_COST_ENGINE,
@@ -466,6 +467,7 @@ class EnergyInsightsCoordinator(DataUpdateCoordinator[EnergyInsightsData]):
         self.history_start = _history_start(
             entry.data.get(CONF_HISTORY_START, DEFAULT_HISTORY_START)
         )
+        self.archive = MonthlyArchive(hass, entry, self._statistics, self.history_start)
         default_period = f"{now.year}-{now.month:02d}"
         saved_period = entry.options.get(CONF_SELECTED_PERIOD, default_period)
         available_periods = period_options(now, self.history_start)
@@ -1068,6 +1070,7 @@ class EnergyInsightsCoordinator(DataUpdateCoordinator[EnergyInsightsData]):
                 observed_days=price_days,
             )
 
+        await self.archive.async_refresh(now)
         monthly_history = _monthly_history(
             history_stats,
             energy_id,

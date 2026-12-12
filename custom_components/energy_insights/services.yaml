@@ -1,0 +1,31 @@
+migrate_archive:
+  fields:
+    confirm_stopped:
+      required: true
+      selector:
+        boolean:
+    legacy_automation:
+      selector:
+        entity:
+          domain: automation
+    retired:
+      selector:
+        boolean:
+    layout:
+      required: true
+      selector:
+        object:
+enable_archive:
+  fields:
+    confirm_stopped:
+      required: true
+      selector:
+        boolean:
+    legacy_automation:
+      selector:
+        entity:
+          domain: automation
+    retired:
+      selector:
+        boolean:
+disable_archive: {}

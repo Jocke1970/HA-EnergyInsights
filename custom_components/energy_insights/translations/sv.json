@@ -189,5 +189,59 @@
         "manual": "Manuell"
       }
     }
+  },
+  "services": {
+    "migrate_archive": {
+      "name": "Migrera månadsarkiv",
+      "description": "Kontrollera och säkerhetskopiera arkivet. Behåll originalfilen och låt Python-arkivering förbli avstängd.",
+      "fields": {
+        "confirm_stopped": {
+          "name": "Alla äldre skrivare är stoppade",
+          "description": "Bekräfta att ingen automation eller annan process kan skriva till någon av CSV-filerna."
+        },
+        "legacy_automation": {
+          "name": "Äldre arkiveringsautomation",
+          "description": "Välj den avstängda automationen. Den måste vara inaktiv och utan pågående körningar."
+        },
+        "retired": {
+          "name": "Automationen är permanent avvecklad",
+          "description": "Endast om den äldre automationen inte längre finns. Lämna då automationsfältet tomt."
+        },
+        "layout": {
+          "name": "Verifierat CSV-format",
+          "description": "Ange kolumner, enheter och talformat enligt migreringsguiden."
+        }
+      }
+    },
+    "enable_archive": {
+      "name": "Aktivera månadsarkivering",
+      "description": "Arkivera avslutade månader från nästa uppdatering, även missade månader med fullständigt underlag.",
+      "fields": {
+        "confirm_stopped": {
+          "name": "Alla äldre skrivare är stoppade",
+          "description": "Bekräfta att ingen automation eller annan process kan skriva till någon av CSV-filerna."
+        },
+        "legacy_automation": {
+          "name": "Äldre arkiveringsautomation",
+          "description": "Välj den avstängda automationen. Den måste vara inaktiv och utan pågående körningar."
+        },
+        "retired": {
+          "name": "Automationen är permanent avvecklad",
+          "description": "Endast om den äldre automationen inte längre finns. Lämna då automationsfältet tomt."
+        }
+      }
+    },
+    "disable_archive": {
+      "name": "Stäng av månadsarkivering",
+      "description": "Stoppa Python-arkivering och behåll alla filer."
+    }
+  },
+  "exceptions": {
+    "archive_unavailable": {
+      "message": "Exakt en aktiv Energy Insights-installation krävs."
+    },
+    "archive_failed": {
+      "message": "Arkivåtgärden misslyckades ({reason}). Kontrollera arkivdiagnostiken."
+    }
   }
 }

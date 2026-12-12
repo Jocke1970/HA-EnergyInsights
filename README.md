@@ -2,8 +2,8 @@
 
 Home Assistant integration for advanced electricity usage, cost and historical energy insights.
 
-> **Development version** `2026.12.0b4` (unreleased)<br>
-> **HACS beta** `2026.12.0b3`<br>
+> **Development** b5 archive work in progress, version unchanged<br>
+> **HACS beta** `2026.12.0b4`<br>
 > **Latest stable:** **2026.10.0 / v2026.10.0**
 
 ## Goal
@@ -62,6 +62,10 @@ Each selected section requires only a local start date. Enter all known terms fo
 To register a change, select only the affected sections and give each a new date. The form lists saved dates. The latest start date on or before the day in question applies, including that date. Before the first record the agreement is unknown. A new record stands on its own. Blank fields do not inherit earlier values. Duplicate dates are rejected except when settling a preliminary monthly price with an invoice. Archived calculations can be revised explicitly.
 
 The final step saves all sections and source changes together in Home Assistant's config entry. Cancelling beforehand leaves the previous configuration intact. Include the Home Assistant configuration in backups. Removing the integration entry also removes its contract history.
+
+## Monthly CSV archive
+
+The [Swedish migration and rollback guide](docs/ARCHIVE.md) describes the b5 work in progress for HA OS. Keep the existing writer in service on b4. The live CSV layout and upstream formulas still need verification. The proposed archive is disabled by default, preserves the root file and keeps backups under `/config/energy_insights/backups/`. It requires no dashboard changes.
 
 ## Runtime testing
 

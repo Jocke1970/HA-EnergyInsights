@@ -41,8 +41,8 @@ class EnergyInsightsStatisticsSensor(
 ):
     """Expose calculated statistics for the selected period."""
 
-    # Already persisted in the CE store. Do not copy the growing series to Recorder.
-    _unrecorded_attributes = frozenset({"cost_history"})
+    # Keep persistent history and archive diagnostics out of Recorder.
+    _unrecorded_attributes = frozenset({"cost_history", "archive"})
     _attr_has_entity_name = True
     _attr_translation_key = "statistics"
     _attr_icon = "mdi:chart-box-outline"
@@ -86,6 +86,7 @@ class EnergyInsightsStatisticsSensor(
 
         return {
             "backend_version": VERSION,
+            "archive": self.coordinator.archive.diagnostics,
             **(
                 {"calculated_cost": data.calculated_cost}
                 if data.calculated_cost is not None
