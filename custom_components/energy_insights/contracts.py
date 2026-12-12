@@ -107,6 +107,39 @@ class BillingAgreement:
         _number(self.measured_energy_share_percent, "energy share", maximum=100)
 
 
+class TaxMode(StrEnum):
+    STANDARD = "standard"
+    REGIONAL = "regional"
+    MANUAL = "manual"
+
+
+@dataclass(frozen=True)
+class TaxTerms:
+    """Manual tax is the applicable rate after any reduction, excluding VAT."""
+
+    effective_from: date
+    tax_mode: TaxMode | None = None
+    tax_sek_kwh: Decimal | None = None
+
+    def __post_init__(self):
+        _number(self.tax_sek_kwh, "tax_sek_kwh")
+        if self.tax_sek_kwh is not None and self.tax_mode != TaxMode.MANUAL:
+            raise ValueError("Only manual tax accepts an amount")
+
+
+@dataclass(frozen=True)
+class MonthlyRate:
+    """Supplier rate for this month and retail version, before separate markup."""
+
+    effective_from: date
+    preliminary_sek_kwh: Decimal | None = None
+    invoiced_sek_kwh: Decimal | None = None
+
+    def __post_init__(self):
+        _number(self.preliminary_sek_kwh, "preliminary_sek_kwh", signed=True)
+        _number(self.invoiced_sek_kwh, "invoiced_sek_kwh", signed=True)
+
+
 def active_on(history, day: date):
     """Select the most recent effective record; reject ambiguous dates."""
     dates = [record.effective_from for record in history]
@@ -123,13 +156,15 @@ def active_on(history, day: date):
 
 @dataclass(frozen=True)
 class ContractHistory:
-    schema_version: int = 1
+    schema_version: int = 2
     retail: tuple[RetailContract, ...] = ()
     grid: tuple[GridContract, ...] = ()
     billing: tuple[BillingAgreement, ...] = ()
+    monthly: tuple[MonthlyRate, ...] = ()
+    tax: tuple[TaxTerms, ...] = ()
 
     def __post_init__(self):
-        if type(self.schema_version) is not int or self.schema_version != 1:
+        if type(self.schema_version) is not int or self.schema_version != 2:
             raise ValueError("Unsupported contract schema version")
         for name, model in SCHEDULES.items():
             history = getattr(self, name)
@@ -137,8 +172,28 @@ class ContractHistory:
                 raise ValueError(f"Invalid record in {name}")
             active_on(history, date.max)
 
-    def append(self, record: RetailContract | GridContract | BillingAgreement):
+    def append(
+        self,
+        record: RetailContract
+        | GridContract
+        | BillingAgreement
+        | MonthlyRate
+        | TaxTerms,
+    ):
         """Add a snapshot without replacing any previous or future version."""
+        if isinstance(record, MonthlyRate):
+            for old in self.monthly:
+                if old.effective_from != record.effective_from:
+                    continue
+                if old.invoiced_sek_kwh is not None or record.invoiced_sek_kwh is None:
+                    raise DuplicateEffectiveDate("Rate already exists")
+                if record.preliminary_sek_kwh is not None:
+                    raise ValueError("Cannot change a stored preliminary price")
+                final = replace(old, invoiced_sek_kwh=record.invoiced_sek_kwh)
+                return replace(
+                    self,
+                    monthly=tuple(final if row == old else row for row in self.monthly),
+                )
         for name, model in SCHEDULES.items():
             if isinstance(record, model):
                 return replace(self, **{name: (*getattr(self, name), record)})
@@ -171,7 +226,15 @@ class ContractHistory:
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> "ContractHistory":
-        """Read a complete v1 payload. Never silently truncate unrecognized data."""
+        """Upgrade b1 in memory. Persist v2 only on an explicit contract edit."""
+        if (
+            isinstance(data, dict)
+            and type(data.get("schema_version")) is int
+            and data["schema_version"] == 1
+        ):
+            if set(data) != {"schema_version", "retail", "grid", "billing"}:
+                raise ValueError("Invalid v1 history")
+            data = dict(data, schema_version=2, monthly=[], tax=[])
         if not isinstance(data, dict) or set(data) != {"schema_version", *SCHEDULES}:
             raise ValueError("Invalid contract history")
         if any(not isinstance(data[name], list) for name in SCHEDULES):
@@ -187,6 +250,8 @@ SCHEDULES = {
     "retail": RetailContract,
     "grid": GridContract,
     "billing": BillingAgreement,
+    "monthly": MonthlyRate,
+    "tax": TaxTerms,
 }
 ALLOCATIONS = ("retail_fixed", "grid_fixed", "demand_fixed")
 
@@ -231,6 +296,7 @@ def _parse_record(name: str, data: dict[str, Any]):
         ("price_model", PriceModel),
         ("vat_basis", VatBasis),
         ("mode", BillingMode),
+        ("tax_mode", TaxMode),
     ):
         if values.get(key) is not None:
             values[key] = enum(values[key])
@@ -240,6 +306,9 @@ def _parse_record(name: str, data: dict[str, Any]):
         "monthly_fee_sek",
         "transfer_sek_kwh",
         "measured_energy_share_percent",
+        "tax_sek_kwh",
+        "preliminary_sek_kwh",
+        "invoiced_sek_kwh",
     ):
         if key in values:
             values[key] = _decimal(values[key])

@@ -169,7 +169,7 @@ class ConfigFlowTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(history.grid[0].effective_from.isoformat(), "2027-01-01")
 
     async def test_protect_unknown_schema_and_concurrent_changes(self):
-        original = dict(SOURCES, contract_history={"schema_version": 2})
+        original = dict(SOURCES, contract_history={"schema_version": 3})
         entry = await self.add_entry(original)
         selected = dict(SOURCES, add_contracts=["billing"])
         result = await self.flow(entry).async_step_reconfigure(selected)
@@ -219,7 +219,10 @@ class ConfigFlowTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(before, after)
 
     async def test_translations_match_forms(self):
-        forms = {"user": cf._schema(self.hass), "reconfigure": cf._schema(self.hass)}
+        forms = {
+            "user": cf._schema(self.hass),
+            "reconfigure": cf._schema(self.hass, reconfigure=True),
+        }
         forms.update({key: cf._contract_schema(key) for key in cf.SCHEDULES})
         for lang in ("sv", "en"):
             root = json.loads(
@@ -235,3 +238,47 @@ class ConfigFlowTests(unittest.IsolatedAsyncioTestCase):
                                 "options"
                             ]
                             self.assertEqual(set(labels), set(field.config["options"]))
+
+    async def test_v1_opt_in_invoice_and_disable(self):
+        old = {"schema_version": 1, "retail": [], "billing": [], "grid": []}
+        entry = await self.add_entry(dict(SOURCES, contract_history=old))
+        flow = self.flow(entry)
+        form = await flow.async_step_reconfigure()
+        form = await flow.async_step_reconfigure(
+            form["data_schema"](
+                dict(SOURCES, cost_engine=True, add_contracts=["monthly", "tax"])
+            )
+        )
+        self.assertEqual(form["step_id"], "monthly")
+        form = await flow.async_step_monthly(
+            form["data_schema"](dict(DATE, preliminary_sek_kwh="0,32"))
+        )
+        self.assertEqual(entry.data["contract_history"], old)
+        self.assertEqual(form["step_id"], "tax")
+        form = await flow.async_step_tax(
+            form["data_schema"](dict(DATE, tax_mode="manual", tax_sek_kwh="-1"))
+        )
+        self.assertEqual(form["errors"]["base"], "invalid_tax")
+        await flow.async_step_tax(
+            form["data_schema"](dict(DATE, tax_mode="manual", tax_sek_kwh="0"))
+        )
+        self.assertTrue(entry.data["cost_engine"])
+        self.assertEqual(entry.data["contract_history"]["schema_version"], 2)
+        flow = self.flow(entry)
+        await flow.async_step_reconfigure(
+            dict(
+                SOURCES,
+                cost_engine=True,
+                add_contracts=["monthly"],
+                recalculate_month="2026-12-07",
+            )
+        )
+        await flow.async_step_monthly(dict(DATE, invoiced_sek_kwh="0.5"))
+        self.assertEqual(entry.data["cost_revisions"], {"2026-12": 1})
+        self.assertNotIn("recalculate_month", entry.data)
+        before = entry.data["contract_history"]
+        self.assertEqual(before["monthly"][0]["invoiced_sek_kwh"], "0.5")
+        self.assertEqual(before["monthly"][0]["preliminary_sek_kwh"], "0.32")
+        await self.flow(entry).async_step_reconfigure(dict(SOURCES, cost_engine=False))
+        self.assertFalse(entry.data["cost_engine"])
+        self.assertEqual(entry.data["contract_history"], before)

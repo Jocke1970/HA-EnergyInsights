@@ -2,7 +2,8 @@
 
 Home Assistant integration for advanced electricity usage, cost and historical energy insights.
 
-> **Beta version** `2026.12.0b1`<br>
+> **Development version** `2026.12.0b2` (unreleased)<br>
+> **HACS beta** `2026.12.0b1`<br>
 > **Latest stable:** **2026.10.0 / v2026.10.0**
 
 ## Goal
@@ -46,13 +47,19 @@ The Python integration currently provides:
 - 15-minute coordinator refresh
 - Swedish and English translations
 
-## Contract history in 2026.12.0b1
+## Optional cost engine in 2026.12.0b2
 
-During setup or **Reconfigure**, use **Add contract terms** to select electricity supply, grid, billing agreement or any combination. Leave the selection empty to keep the current setup. Existing installations require no migration. External cost sensors still supply the totals. Recording terms has no effect on current or historical costs.
+Enable **Cost engine** in setup or reconfiguration to calculate supplier charges, grid charges, energy tax, VAT and the agreed share of costs. Results appear separately under `calculated_cost` on the statistics sensor. The card still uses the original external cost sensors. The new calculation is off by default.
+
+Select **Energy tax** to choose ordinary, reduced or manual rates. For monthly variable contracts, record a preliminary or invoiced monthly rate separately. Missing data prevents a complete total. See [Cost engine](docs/COST_ENGINE.md) for units, billing rules, the source inventory, tax references, quality and correction steps.
+
+## Contract history
+
+During setup or **Reconfigure**, use **Add contract terms** to select electricity supply, grid, billing agreement or any combination. Leave the selection empty to keep the current setup. Existing installations require no migration. External cost sensors still supply the totals. Recording terms leaves those external totals unchanged.
 
 Each selected section requires only a local start date. Enter all known terms for that date. Blank values remain unknown, including VAT, fuse rating, demand charges and the billing mode. Enter `0` for an agreed zero amount. Amounts use SEK/month or SEK/kWh as labelled, with a decimal point or comma. For each fixed fee use either 0–100% or an agreed monthly amount. A measured energy share is independent of the fixed fees.
 
-To register a change, select only the affected sections and give each a new date. The form lists saved dates. The latest start date on or before the day in question applies, including that date. Before the first record the agreement is unknown. A new record stands on its own. Blank fields do not inherit earlier values. Duplicate dates within a section are rejected to protect history. Corrections to an existing date are outside b1.
+To register a change, select only the affected sections and give each a new date. The form lists saved dates. The latest start date on or before the day in question applies, including that date. Before the first record the agreement is unknown. A new record stands on its own. Blank fields do not inherit earlier values. Duplicate dates are rejected except when settling a preliminary monthly price with an invoice. Archived calculations can be revised explicitly.
 
 The final step saves all sections and source changes together in Home Assistant's config entry. Cancelling beforehand leaves the previous configuration intact. Include the Home Assistant configuration in backups. Removing the integration entry also removes its contract history.
 

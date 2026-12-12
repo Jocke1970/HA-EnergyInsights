@@ -1,6 +1,6 @@
 # Roadmap — full electricity cost engine
 
-2026-12-12 — Beta `2026.12.0b1` approved for HACS testing after successful CI. Baseline `2026.10.1b4`.
+2026-12-12 — Development version `2026.12.0b2` builds on HACS prerelease `2026.12.0b1`. No b2 release approved.
 
 ## Scope and principles
 
@@ -21,17 +21,17 @@
 - [x] Optional direct/submeter agreement, measured energy share and independent retail/grid/demand fee allocations by percentage or monthly amount.
 - [x] Setup and reconfiguration in Swedish and English. Unknown values stay blank. Legacy sources work without a contract.
 - [x] Versioned config entry data, one update after validation, lazy initialization and disk reload test. See [HANDOFF.md](HANDOFF.md) for storage details.
-- [ ] Smoke-test the HACS prerelease with a legacy installation and a new entry.
+- [x] Maintainer installed b1 through HACS and visually reviewed all three contract forms without blockers.
+- [ ] Verify persistence after a live HA restart.
 
 ### b2 — cost engine and tariff history
-- [ ] Pure calculation functions with unit normalization, explicit VAT treatment and cost breakdown.
-- [ ] Verify Swedish 2026/2027 energy tax against official sources before implementing dated rates; allow applicable regional exceptions and explicit overrides.
-- [ ] Align energy increments with price intervals (15-minute when supported); distinguish estimates from exact interval data. Handle gaps, counter resets, negative prices, timezone and DST.
-- [ ] Monthly variable contracts require actual supplier monthly rate or provisional estimate; do not treat as spot contracts.
-- [ ] Fixed fees accrue by local calendar day for MTD, with full monthly fee shown separately; document proration on contract changes and agreed billing exceptions.
-- [ ] Persist interval/period cost data with tariff version, avoid duplicate processing, restart-safe backfill only with valid historical inputs.
-- [ ] No automatic rewrites of finalized historic costs; explicit correction workflow.
-- [ ] Expose total and component costs, average all-in price and variable marginal price; unknown components prevent an unqualified complete total.
+- [x] Opt-in Python calculation, Decimal normalization, explicit VAT and independent billing allocations. External totals stay separate.
+- [x] Dated 2026/2027 energy tax, regional reduction and manual rate. See [external verification and official references](COST_ENGINE.md#swedish-energy-tax-and-vat).
+- [x] Align Recorder energy increments and historical prices, including quarter-hour changes. Handle missing data, resets, negative rates and DST.
+- [x] Separate provisional and invoiced monthly rates. Accrue fixed fees per local calendar day and project full-month charges.
+- [x] Versioned daily costs with provenance, restart recovery, historical backfill and explicit recalculation revisions.
+- [x] Expose costs, averages, quality, coverage and forecast inputs as statistics sensor attributes. Clarify billing labels and conditionally display relevant fields.
+- [ ] Verify b2 on an approved HACS prerelease, reconcile a complete bill and check the external YAML source definitions before any future combination.
 
 ### b3 — dashboard
 - [ ] Compact existing hero, MTD cost and full-month cost forecast with fixed fees counted once; provisional status.
@@ -63,5 +63,5 @@ Develop on dev; CI before promotion to beta; install only HACS prereleases for r
 - Grid owner, main fuse, transfer and fixed fees, demand tariff: unknown.
 - Tenant allocation agreement, including responsibility for pool energy: unknown.
 - Meter boundary: rented branch including pool, not whole property.
-- Existing gross/net cost sensor component inventory: pending.
-- Required evidence: retail/grid invoices or tariff sheets and agreed tenant allocation, when available. Do not block b1 design on these inputs.
+- Gross/net inputs inventoried in [COST_ENGINE.md](COST_ENGINE.md). External template formulas and invoice scope remain unverified.
+- Required evidence: retail/grid invoices or tariff sheets and agreed tenant allocation, when available.

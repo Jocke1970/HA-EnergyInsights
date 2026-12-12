@@ -52,7 +52,7 @@ class ContractTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             m.RetailContract(date.today(), fixed_price_sek_kwh=Decimal(1))
         with self.assertRaises(ValueError):
-            m.ContractHistory(schema_version=2)
+            m.ContractHistory(schema_version=3)
 
 
 class ContractPersistenceTests(unittest.TestCase):
@@ -167,7 +167,7 @@ class ContractPersistenceTests(unittest.TestCase):
         data = m.ContractHistory().to_dict()
         row = {"effective_from": "2026-12-01"}
         for update in [
-            {"schema_version": 2},
+            {"schema_version": 3},
             {"schema_version": True},
             {"extra": []},
             {"retail": {}},

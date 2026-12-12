@@ -6,8 +6,8 @@ from typing import override
 
 from homeassistant.components.sensor import SensorDeviceClass, SensorEntity
 from homeassistant.const import UnitOfEnergy
-from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from . import EnergyInsightsConfigEntry
@@ -26,12 +26,12 @@ async def async_setup_entry(
         "sensor", DOMAIN, STATISTICS_SENSOR_UNIQUE_ID
     )
     target_entity_id = "sensor.energy_insights_statistik"
-    if current_entity_id and current_entity_id != target_entity_id:
-        if registry.async_get(target_entity_id) is None:
-            registry.async_update_entity(
-                current_entity_id,
-                new_entity_id=target_entity_id,
-            )
+    if (
+        current_entity_id
+        and current_entity_id != target_entity_id
+        and registry.async_get(target_entity_id) is None
+    ):
+        registry.async_update_entity(current_entity_id, new_entity_id=target_entity_id)
 
     async_add_entities([EnergyInsightsStatisticsSensor(entry.runtime_data)])
 
@@ -84,6 +84,11 @@ class EnergyInsightsStatisticsSensor(
 
         return {
             "backend_version": VERSION,
+            **(
+                {"calculated_cost": data.calculated_cost}
+                if data.calculated_cost is not None
+                else {}
+            ),
             "period": data.period,
             "period_start": data.period_start.isoformat(),
             "period_end": data.period_end.isoformat(),

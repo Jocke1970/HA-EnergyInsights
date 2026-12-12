@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import Any, override
 
 import probatio
+from homeassistant import data_entry_flow
 from homeassistant.components.sensor import SensorDeviceClass
 from homeassistant.config_entries import ConfigFlow, ConfigFlowResult
 from homeassistant.const import Platform
@@ -12,8 +13,10 @@ from homeassistant.helpers import selector
 
 from .const import (
     CONF_CONTRACT_HISTORY,
+    CONF_COST_ENGINE,
     CONF_COST_GROSS_TOTAL,
     CONF_COST_NET_TOTAL,
+    CONF_COST_REVISIONS,
     CONF_CURRENT_MONTH_COST_GROSS,
     CONF_CURRENT_MONTH_COST_NET,
     CONF_CURRENT_MONTH_ENERGY,
@@ -32,6 +35,7 @@ from .contracts import (
     ContractHistory,
     DuplicateEffectiveDate,
     PriceModel,
+    TaxMode,
     VatBasis,
     record_from_form,
 )
@@ -50,6 +54,14 @@ def _choice(key: str, options, *, multiple: bool = False) -> selector.SelectSele
     )
 
 
+def _when(key, field, value):
+    """Older HA versions still validate through the contract model."""
+    marker = getattr(data_entry_flow, "Optional", None)
+    if marker is None:
+        return probatio.Optional(key)
+    return marker(key, visible={"field": field, "value": value})
+
+
 def _contract_schema(name: str) -> probatio.Schema:
     """Use text inputs for exact decimal amounts, including decimal commas."""
     fields: dict[Any, Any] = {
@@ -61,23 +73,35 @@ def _contract_schema(name: str) -> probatio.Schema:
         fields[probatio.Optional("monthly_fee_sek")] = selector.TextSelector()
     if name == "retail":
         fields[probatio.Optional("price_model")] = _choice("price_model", PriceModel)
-        fields[probatio.Optional("fixed_price_sek_kwh")] = selector.TextSelector()
+        fields[_when("fixed_price_sek_kwh", "price_model", "fixed")] = (
+            selector.TextSelector()
+        )
         fields[probatio.Optional("markup_sek_kwh")] = selector.TextSelector()
-        fields[probatio.Optional("price_entity")] = _sensor_selector()
+        fields[_when("price_entity", "price_model", "spot")] = _sensor_selector()
     elif name == "grid":
         fields[probatio.Optional("fuse_ampere")] = selector.TextSelector()
         fields[probatio.Optional("transfer_sek_kwh")] = selector.TextSelector()
         fields[probatio.Optional("demand_charge_applies")] = _choice(
             "demand_charge_applies", ("yes", "no")
         )
+    elif name == "monthly":
+        fields[probatio.Optional("preliminary_sek_kwh")] = selector.TextSelector()
+        fields[probatio.Optional("invoiced_sek_kwh")] = selector.TextSelector()
+    elif name == "tax":
+        fields[probatio.Optional("tax_mode")] = _choice("tax_mode", TaxMode)
+        fields[_when("tax_sek_kwh", "tax_mode", "manual")] = selector.TextSelector()
     else:
         fields[probatio.Optional("mode")] = _choice("mode", BillingMode)
-        fields[probatio.Optional("measured_energy_share_percent")] = (
+        fields[_when("measured_energy_share_percent", "mode", "submeter")] = (
             selector.TextSelector()
         )
         for key in ALLOCATIONS:
-            fields[probatio.Optional(f"{key}_percent")] = selector.TextSelector()
-            fields[probatio.Optional(f"{key}_monthly_sek")] = selector.TextSelector()
+            fields[_when(f"{key}_percent", "mode", "submeter")] = (
+                selector.TextSelector()
+            )
+            fields[_when(f"{key}_monthly_sek", "mode", "submeter")] = (
+                selector.TextSelector()
+            )
     return probatio.Schema(fields)
 
 
@@ -106,7 +130,7 @@ def _price_selector(hass) -> selector.EntitySelector:
     )
 
 
-def _schema(hass) -> probatio.Schema:
+def _schema(hass, *, reconfigure=False) -> probatio.Schema:
     """Return the Energy Insights source schema."""
     return probatio.Schema(
         {
@@ -125,6 +149,16 @@ def _schema(hass) -> probatio.Schema:
             probatio.Required(
                 CONF_HISTORY_START, default=DEFAULT_HISTORY_START
             ): selector.DateSelector(),
+            probatio.Optional(CONF_COST_ENGINE): selector.BooleanSelector(),
+            **(
+                {
+                    _when(
+                        "recalculate_month", CONF_COST_ENGINE, True
+                    ): selector.DateSelector()
+                }
+                if reconfigure
+                else {}
+            ),
             probatio.Optional(_ADD_CONTRACTS): _choice(
                 _ADD_CONTRACTS, SCHEDULES, multiple=True
             ),
@@ -170,7 +204,7 @@ class EnergyInsightsConfigFlow(ConfigFlow, domain=DOMAIN):
         return self.async_show_form(
             step_id="reconfigure",
             data_schema=self.add_suggested_values_to_schema(
-                _schema(self.hass),
+                _schema(self.hass, reconfigure=True),
                 dict(entry.data),
             ),
         )
@@ -179,6 +213,12 @@ class EnergyInsightsConfigFlow(ConfigFlow, domain=DOMAIN):
         """Stage edits locally. Only load contracts when explicitly requested."""
         self._original = original
         self._sources = dict(user_input)
+        correction = self._sources.pop("recalculate_month", None)
+        if original and correction and self._sources.get(CONF_COST_ENGINE):
+            revisions = dict(original.get(CONF_COST_REVISIONS, {}))
+            month = correction[:7]
+            revisions[month] = revisions.get(month, 0) + 1
+            self._sources[CONF_COST_REVISIONS] = revisions
         selected = self._sources.pop(_ADD_CONTRACTS, [])
         self._pending = [key for key in SCHEDULES if key in selected]
         if self._pending:
@@ -246,4 +286,12 @@ class EnergyInsightsConfigFlow(ConfigFlow, domain=DOMAIN):
 
     async def async_step_billing(self, user_input=None) -> ConfigFlowResult:
         """Add a billing agreement."""
+        return self._add_record(user_input)
+
+    async def async_step_monthly(self, user_input=None) -> ConfigFlowResult:
+        """Record a preliminary or invoiced monthly rate."""
+        return self._add_record(user_input)
+
+    async def async_step_tax(self, user_input=None) -> ConfigFlowResult:
+        """Add a dated tax rule."""
         return self._add_record(user_input)

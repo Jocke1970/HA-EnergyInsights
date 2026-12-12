@@ -3,9 +3,9 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
-import logging
 from typing import Any
 
 from homeassistant.components.recorder import get_instance
@@ -14,10 +14,11 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.storage import Store
-from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
+from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
 from homeassistant.util import dt as dt_util
 
 from .const import (
+    CONF_COST_ENGINE,
     CONF_COST_GROSS_TOTAL,
     CONF_COST_NET_TOTAL,
     CONF_CURRENT_MONTH_COST_GROSS,
@@ -32,6 +33,7 @@ from .const import (
     DOMAIN,
     UPDATE_INTERVAL,
 )
+from .cost_history import CostHistory
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -129,6 +131,7 @@ class EnergyInsightsData:
     gross_cost_month_rows: int
     net_cost_month_rows: int
     monthly_history: list[dict[str, Any]]
+    calculated_cost: dict[str, Any] | None = None
 
 
 def _history_start(value: str) -> datetime:
@@ -437,6 +440,11 @@ class EnergyInsightsCoordinator(DataUpdateCoordinator[EnergyInsightsData]):
     def __init__(self, hass: HomeAssistant, entry: ConfigEntry) -> None:
         """Initialize the coordinator."""
         self.config_entry = entry
+        self._costs = (
+            CostHistory(hass, entry, self._statistics)
+            if entry.data.get(CONF_COST_ENGINE) is True
+            else None
+        )
         now = dt_util.now()
         self.history_start = _history_start(
             entry.data.get(CONF_HISTORY_START, DEFAULT_HISTORY_START)
@@ -893,7 +901,7 @@ class EnergyInsightsCoordinator(DataUpdateCoordinator[EnergyInsightsData]):
                 if price_id
                 else {}
             )
-        except Exception as err:  # noqa: BLE001
+        except Exception as err:
             # Recorder history is valuable, but a statistics-query problem
             # must not prevent the integration from loading. Current-month
             # live utility-meter values can still be exposed.
@@ -1059,6 +1067,9 @@ class EnergyInsightsCoordinator(DataUpdateCoordinator[EnergyInsightsData]):
             cost_net / energy if cost_net is not None and energy > 0 else None
         )
 
+        if self._costs and end < dt_util.as_utc(today_start_local):
+            await self._costs.async_capture_yesterday(now)
+
         return EnergyInsightsData(
             period=self.selected_period,
             period_start=start,
@@ -1140,4 +1151,7 @@ class EnergyInsightsCoordinator(DataUpdateCoordinator[EnergyInsightsData]):
                 else 0
             ),
             monthly_history=monthly_history,
+            calculated_cost=(
+                await self._costs.async_period(start, end, now) if self._costs else None
+            ),
         )

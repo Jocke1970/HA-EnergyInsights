@@ -15,7 +15,8 @@
           "current_month_cost_net": "Current month net cost",
           "history_start": "History starts",
           "price_net": "Net Nord Pool price",
-          "add_contracts": "Add contract terms (optional)"
+          "add_contracts": "Add contract terms (optional)",
+          "cost_engine": "Enable cost engine"
         },
         "data_description": {
           "energy_total": "A cumulative energy sensor used by the Energy dashboard, normally in kWh.",
@@ -27,7 +28,8 @@
           "current_month_cost_net": "Optional live monthly net cost sensor.",
           "history_start": "First month to include in the period selector.",
           "price_net": "Optional entity ID for electricity price excluding tax and VAT, for example sensor.nordpool_kwh_se3_sek_2_10_025. Used for monthly and yearly price records.",
-          "add_contracts": "Select one or more sections to add dated terms. Leave blank to keep existing settings. Contracts do not yet affect costs."
+          "add_contracts": "Select the terms to record. Leave blank to keep current terms.",
+          "cost_engine": "Expose calculated costs separately on the statistics sensor. Existing cost sensors and the card are unchanged."
         }
       },
       "reconfigure": {
@@ -43,10 +45,14 @@
           "current_month_cost_net": "Current month net cost",
           "history_start": "History starts",
           "price_net": "Net Nord Pool price",
-          "add_contracts": "Add contract terms (optional)"
+          "add_contracts": "Add contract terms (optional)",
+          "cost_engine": "Enable cost engine",
+          "recalculate_month": "Recalculate an archived month (optional)"
         },
         "data_description": {
-          "add_contracts": "Select one or more sections to add dated terms. Leave blank to keep existing settings. Contracts do not yet affect costs."
+          "add_contracts": "Select the terms to record. Leave blank to keep current terms.",
+          "cost_engine": "Expose calculated costs separately on the statistics sensor. Existing cost sensors and the card are unchanged.",
+          "recalculate_month": "Choose any date in the month to start a new calculation revision with available readings. The previous revision is retained. Normally leave blank."
         }
       },
       "retail": {
@@ -61,6 +67,9 @@
           "fixed_price_sek_kwh": "Fixed price (SEK/kWh)",
           "markup_sek_kwh": "Markup or discount (SEK/kWh)",
           "price_entity": "External price sensor"
+        },
+        "data_description": {
+          "price_entity": "Choose a spot rate without markup or energy tax. The VAT setting also applies to spot prices."
         }
       },
       "grid": {
@@ -78,17 +87,35 @@
       },
       "billing": {
         "title": "Billing agreement",
-        "description": "Saved start dates • {dates}\n\nEnter all known terms for the new date. Blank fields mean unknown. Enter 0 for zero. For each fixed fee, enter either a percentage or an agreed monthly amount. Use the terms agreed with the biller.",
+        "description": "Saved start dates • {dates}\n\nEnter all known terms for the new date. Blank fields mean unknown. Enter 0 for zero. For each fixed fee, enter either a percentage or an agreed monthly amount. Use the terms agreed with the biller. Agreed amounts include VAT. Direct subscription means full fees and all metered energy.",
         "data": {
           "effective_from": "Effective from",
           "mode": "Billing mode",
           "measured_energy_share_percent": "Share of metered energy (%)",
-          "retail_fixed_percent": "Retail fee share (%)",
-          "retail_fixed_monthly_sek": "Retail fee agreed amount (SEK/month)",
-          "grid_fixed_percent": "Grid fee share (%)",
-          "grid_fixed_monthly_sek": "Grid fee agreed amount (SEK/month)",
+          "retail_fixed_percent": "Retail – share of fixed fee (%)",
+          "retail_fixed_monthly_sek": "Retail – agreed fixed monthly fee (SEK/month)",
+          "grid_fixed_percent": "Grid – share of fixed fee (%)",
+          "grid_fixed_monthly_sek": "Grid – agreed fixed monthly fee (SEK/month)",
           "demand_fixed_percent": "Demand charge share (%)",
           "demand_fixed_monthly_sek": "Demand charge agreed amount (SEK/month)"
+        }
+      },
+      "monthly": {
+        "title": "Monthly variable rate",
+        "description": "Saved dates • {dates}\\n\\nEnter the supplier rate before separate markup using the retail VAT setting. Applies from the date within this month only. To finalize a preliminary rate, enter the same date and only the invoiced price.",
+        "data": {
+          "effective_from": "Effective from",
+          "preliminary_sek_kwh": "Preliminary rate (SEK/kWh)",
+          "invoiced_sek_kwh": "Invoiced rate (SEK/kWh)"
+        }
+      },
+      "tax": {
+        "title": "Energy tax",
+        "description": "Saved dates • {dates}\\n\\nSelect the reduction only for eligible households. A manual rate after any deduction applies until year-end.",
+        "data": {
+          "effective_from": "Effective from",
+          "tax_mode": "Tax rate",
+          "tax_sek_kwh": "Manual rate excluding VAT (SEK/kWh)"
         }
       }
     },
@@ -103,7 +130,9 @@
       "duplicate_date": "Terms already exist for this start date. Choose a different date.",
       "invalid_retail": "Check the amounts and price model. Only the markup may be negative. A fixed price requires the fixed price model.",
       "invalid_grid": "Fees must be at least zero. Enter a positive whole number for the fuse rating.",
-      "invalid_billing": "Enter 0–100% or a non-negative amount per fee. Do not fill in both fields for the same fee."
+      "invalid_billing": "Enter 0–100% or a non-negative amount per fee. Do not fill in both fields for the same fee.",
+      "invalid_monthly": "Check the monthly rate. When finalizing, enter only the invoiced price.",
+      "invalid_tax": "Enter a non-negative manual tax rate."
     }
   },
   "entity": {
@@ -123,7 +152,9 @@
       "options": {
         "retail": "Electricity supply",
         "grid": "Electricity grid",
-        "billing": "Billing agreement"
+        "billing": "Billing agreement",
+        "monthly": "Monthly variable rate",
+        "tax": "Energy tax"
       }
     },
     "vat_basis": {
@@ -149,6 +180,13 @@
       "options": {
         "yes": "Yes",
         "no": "No"
+      }
+    },
+    "tax_mode": {
+      "options": {
+        "standard": "Standard",
+        "regional": "Regional reduction",
+        "manual": "Manual"
       }
     }
   }

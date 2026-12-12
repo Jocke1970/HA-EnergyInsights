@@ -1,15 +1,13 @@
 # Development handoff — 2026-12-12
 
-The maintainer approved beta `2026.12.0b1`. The starting revision on `dev` was `ac3260d` (`2026.10.1b4`, GitHub Validate succeeded). The implementation is in `ea690a0`. Promotion requires green CI on the release revision. Use only a HACS prerelease for live testing.
+Development target `2026.12.0b2` on `dev`. Baseline `0a61378` is the published b1 prerelease. The maintainer installed b1 through HACS and visually reviewed the three forms without blockers. Live restart persistence is still unverified. No approval to promote b2 or change main.
 
-## Contract configuration
+## Backend
 
-Setup and reconfiguration can append one record per selected section. Only the local effective date is required. Each record describes all known terms at that date. The form lists existing dates and rejects duplicates within the same section. Changes stay in the flow until the last step. Concurrent updates to the entry during the contract steps abort the stale flow.
-
-- Config entry version stays at 1. Missing `entry.data["contract_history"]` means legacy mode. The first explicit addition creates the history. Source-only updates preserve the existing history, unrelated data and options.
-- The nested object has `schema_version` 1 and three arrays, `retail`, `grid` and `billing`. `ContractHistory.to_dict()` and `from_dict()` convert ISO dates, decimal strings, enum values, integer fuse ratings, booleans and nulls. Billing allocations are nested per fee. Unsupported or corrupt history blocks contract edits without overwriting the payload.
-- One Home Assistant config entry update saves the validated changes together. Home Assistant manages disk writes and backups under its configuration directory. No separate file is written in the integration directory. Removing the entry deletes its history.
-- Use `active_on(history.retail, local_day)` and the corresponding grid and billing schedules independently. Records can be entered out of order. Never apply future terms to an earlier date. There is no same-date replacement or finalized-cost correction UI in b1.
+- [Cost engine](COST_ENGINE.md) documents the configuration, source inventory, external tax verification, sensor attributes, assumptions and correction procedure.
+- `contracts.py` reads b1 histories and adds independent monthly and tax schedules. `config_flow.py` stages updates until the last step. Only explicit opt-in activates `CostHistory`.
+- `cost_intervals.py` handles Recorder sums, price normalization and matching. `energy_tax.py` covers 2026 and 2027. `cost_engine.py` calculates local days and aggregates unrounded components. `cost_history.py` owns the HA Store and revisions.
+- Read `calculated_cost` for b3. Check status and coverage before rendering any totals. External gross/net sensors, selected period, monthly history, current month overrides, forecast and price extrema remain independent. Keep both legacy entity aliases and version diagnostics.
 
 ## Verification
 
@@ -24,11 +22,11 @@ node --check custom_components/energy_insights/frontend/energy-insights-card.js
 node --test tests/test_card.mjs
 ```
 
-Local checks passed for 10 model tests, 6 HA tests and 3 card tests, plus compilation, JSON, JavaScript syntax and version synchronization. HA tests use real config entry storage in a temporary directory, with platform setup and scheduled reload mocked. The December forecast test uses synthetic Recorder data. Card tests use simulated entity states and events.
+Local checks passed for 25 model and calculation tests, 17 HA tests and 3 card tests, plus compilation, JSON, JavaScript syntax and version synchronization. HA tests use real config entry storage in a temporary directory, with platform setup and scheduled reload mocked. Recorder statistics, prices and meter readings are synthetic. Reload tests use fresh Store instances. Card tests use simulated entity states and events.
 
 ## Remaining checks and scope
 
 - Verify both languages, restart persistence, legacy gross/net sources, month selection, forecast, monthly history and quarter-hour price extrema on a HACS prerelease. Check loader caching and the main and standalone history cards with old and current IDs. Canonical IDs are `sensor.energy_insights_statistik` and `select.energy_insights_period`.
-- b2 will introduce opt-in calculations. Audit source composition first to avoid double counting. Verify tax rates against official sources and preserve finalized costs. Existing external cost sensors remain authoritative.
+- On an approved b2 prerelease, enable and disable the engine, check local dates and Recorder metadata, and compare the results with actual billing components. Verify live HA restart and a month rollover. Keep peak-based tariffs for b5. Add verified tax rates before extending automatic coverage beyond 2027.
 - The tenant meter includes a pool without separate measurement. Do not infer a pool deduction or property-wide demand charge. Providers, tariffs, fuse and allocations remain unknown until confirmed.
 - The live HA_Garaget CSV migration is unverified. Keep the live archive authoritative. See [ROADMAP.md](ROADMAP.md) for later milestones.

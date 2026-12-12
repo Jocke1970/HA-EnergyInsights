@@ -6,7 +6,7 @@ from datetime import timedelta
 
 DOMAIN = "energy_insights"
 NAME = "Energy Insights"
-VERSION = "2026.12.0b1"
+VERSION = "2026.12.0b2"
 
 CONF_CONTRACT_HISTORY = "contract_history"
 CONF_ENERGY_TOTAL = "energy_total"
@@ -26,3 +26,6 @@ PERIOD_SELECT_UNIQUE_ID = "energy_insights_period"
 STATISTICS_SENSOR_UNIQUE_ID = "energy_insights_statistics"
 
 UPDATE_INTERVAL = timedelta(minutes=15)
+
+CONF_COST_ENGINE = "cost_engine"
+CONF_COST_REVISIONS = "cost_revisions"
