@@ -13,6 +13,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ServiceValidationError
 
 from custom_components.energy_insights.archive import MonthlyArchive
+from custom_components.energy_insights.archive_csv import HEADER, parse
 from custom_components.energy_insights.archive_files import ArchiveError
 from custom_components.energy_insights.archive_month import boundaries
 from custom_components.energy_insights.archive_services import register_archive_services
@@ -20,34 +21,25 @@ from custom_components.energy_insights.archive_services import register_archive_
 FIRST = datetime(2026, 11, 1, tzinfo=ZoneInfo("Europe/Stockholm"))
 NOW = FIRST.replace(year=2027, month=1, day=1, hour=1)
 AUTOMATION = "automation.test_archive"
-ORIGINAL = b"Month;Usage;Gross;Net;Mean\n2026-11;5.500;500.00;300.00;90.9091\n"
-LAYOUT = {
-    "header": ["Month", "Usage", "Gross", "Net", "Mean"],
-    "fields": [
-        "month",
-        "energy_kwh",
-        "cost_gross_sek",
-        "cost_net_sek",
-        "avg_price_gross_sek_kwh",
-    ],
-    "places": [None, 3, 2, 2, 4],
-    "delimiter": ";",
-    "decimal": ".",
-}
+ORIGINAL = (
+    HEADER.encode()
+    + b"\n2026-11;5.5;500;300;90.9091;54.5455;0.183;2;2026-11-02;0;2026-11-01;3;2026-11-02 12:15;;;;;94.5;100\n"
+)
 CONFIRM = {"confirm_stopped": True, "legacy_automation": AUTOMATION}
-MIGRATE = CONFIRM | {"layout": LAYOUT}
+MIGRATE = CONFIRM
 
 
 def readings(ids, start, end, period, types, units):
     return {
         key: [
-            {"start": t, "sum": i * factor}
+            {"start": t, "sum": i * factor, "state": 100 + 2 * i, "max": 3.55}
             for i, t in enumerate(
                 range(int(start.timestamp()), int(end.timestamp()), 3600)
             )
         ]
         for key, factor in [
             ("sensor.meter", 2),
+            ("sensor.power", 0),
             ("sensor.gross", -1),
             ("sensor.net", 0),
         ]
@@ -63,6 +55,7 @@ class ArchiveTests(unittest.IsolatedAsyncioTestCase):
             entry_id="fixture",
             data={
                 "energy_total": "sensor.meter",
+                "power": "sensor.power",
                 "cost_gross_total": "sensor.gross",
                 "cost_net_total": "sensor.net",
             },
@@ -76,7 +69,15 @@ class ArchiveTests(unittest.IsolatedAsyncioTestCase):
         self.hass.states.async_set(AUTOMATION, "off", {"current": 0})
         self.metadata = AsyncMock(
             return_value={
-                key: (i, {"unit_of_measurement": "kWh" if i == 0 else "SEK"})
+                key: (
+                    i,
+                    {
+                        "unit_of_measurement": {
+                            "sensor.meter": "kWh",
+                            "sensor.power": "kW",
+                        }.get(key, "SEK")
+                    },
+                )
                 for i, key in enumerate(self.entry.data.values())
             }
         )
@@ -165,11 +166,20 @@ class ArchiveTests(unittest.IsolatedAsyncioTestCase):
         await a.async_refresh(NOW.replace(hour=0, minute=15))
         self.stats.assert_not_awaited()
         await asyncio.gather(a.async_refresh(NOW), a.async_refresh(NOW))
-        expected = ORIGINAL + b"2026-12;1488.000;-744.00;0.00;-0.5000\n"
+        expected = (
+            ORIGINAL
+            + b"2026-12;1488.000;-744.00;0.00;-0.5000;0.0000;48.000;48.000;2026-12-01;48.000;2026-12-01;3.550;2026-12-01 00:00;;;;;100.000;1588.000\n"
+        )
+        self.assertEqual(parse(self.target.read_bytes()).months, {"2026-11", "2026-12"})
         self.assertEqual(self.target.read_bytes(), expected)
         self.assertEqual(self.source.read_bytes(), ORIGINAL)
         self.assertEqual(
-            self.stats.await_args.args[3:], ("hour", {"sum"}, {"energy": "kWh"})
+            self.stats.await_args.args[3:],
+            (
+                "hour",
+                {"sum", "state", "mean", "max", "min"},
+                {"energy": "kWh", "power": "kW"},
+            ),
         )
         self.assertEqual(a.diagnostics["last_month"], "2026-12")
         self.assertEqual(a.diagnostics["last_success"], NOW.isoformat())
@@ -217,13 +227,13 @@ class ArchiveTests(unittest.IsolatedAsyncioTestCase):
         with patch.object(self.archive, "_save", side_effect=fail_final):
             await self.archive.async_refresh(NOW)
         self.assertEqual(self.archive.diagnostics["status"], "error")
-        self.assertEqual(self.target.read_bytes().count(b"2026-12"), 1)
+        self.assertEqual(self.target.read_bytes().count(b"\n2026-12;"), 1)
         restarted = self.restart()
         await restarted.async_refresh(NOW)
         self.stats.assert_awaited_once()
         self.assertEqual(restarted.diagnostics["last_success"], NOW.isoformat())
         self.assertEqual(restarted.diagnostics["month_count"], 2)
-        self.assertEqual(self.target.read_bytes().count(b"2026-12"), 1)
+        self.assertEqual(self.target.read_bytes().count(b"\n2026-12;"), 1)
 
     async def test_interruption_before_commit_retries_without_loss(self):
         await self.enable()
@@ -233,7 +243,7 @@ class ArchiveTests(unittest.IsolatedAsyncioTestCase):
         restarted = self.restart()
         await restarted.async_refresh(NOW)
         self.assertEqual(restarted.diagnostics["month_count"], 2)
-        self.assertEqual(self.target.read_bytes().count(b"2026-12"), 1)
+        self.assertEqual(self.target.read_bytes().count(b"\n2026-12;"), 1)
 
     async def test_foreign_changes_or_unknown_units_do_not_write(self):
         await self.enable()
@@ -252,8 +262,9 @@ class ArchiveTests(unittest.IsolatedAsyncioTestCase):
         self.stats.assert_not_awaited()
 
     async def test_bad_layout_duplicate_and_no_silent_store_failure(self):
-        with self.assertRaises(ArchiveError):
-            await self.archive.async_action("migrate_archive", MIGRATE | {"layout": {}})
+        self.source.write_bytes(b"unexpected;header\n")
+        with self.assertRaisesRegex(ArchiveError, "unknown_header"):
+            await self.archive.async_action("migrate_archive", MIGRATE)
         self.source.write_bytes(ORIGINAL + ORIGINAL.splitlines(keepends=True)[1])
         with self.assertRaisesRegex(ArchiveError, "duplicate_month"):
             await self.archive.async_action("migrate_archive", MIGRATE)
@@ -287,12 +298,216 @@ class ArchiveTests(unittest.IsolatedAsyncioTestCase):
             {"confirm_stopped": False, "retired": True},
         ):
             with self.assertRaises(ArchiveError):
-                await self.archive.async_action(
-                    "migrate_archive", args | {"layout": LAYOUT}
-                )
+                await self.archive.async_action("migrate_archive", args)
         self.assertFalse(self.target.exists())
         args = {"confirm_stopped": True, "retired": True}
-        await self.archive.async_action("migrate_archive", args | {"layout": LAYOUT})
+        await self.archive.async_action("migrate_archive", args)
         await self.archive.async_action("enable_archive", args)
         await self.archive.async_refresh(NOW)
         self.assertEqual(self.archive.diagnostics["month_count"], 2)
+
+    def set_utilities(self, gross="-744", reset=None):
+        reset = reset or NOW.replace(hour=0)
+        for field, value, unit in (
+            ("current_month_energy", "1488", "kWh"),
+            ("current_month_cost_gross", gross, "SEK"),
+            ("current_month_cost_net", "0", "SEK"),
+        ):
+            entity = f"sensor.{field}"
+            self.entry.data[field] = entity
+            self.hass.states.async_set(
+                entity,
+                "30",
+                {
+                    "last_period": value,
+                    "last_reset": reset.isoformat(),
+                    "unit_of_measurement": unit,
+                },
+            )
+
+    async def test_checked_last_period_minute_peak_and_negative_price(self):
+        self.set_utilities()
+        self.entry.data["price_net"] = "sensor.price"
+        self.metadata.return_value["sensor.price"] = (
+            5,
+            {"unit_of_measurement": "öre/kWh"},
+        )
+        self.metadata.return_value["sensor.power"] = (
+            1,
+            {"unit_of_measurement": "W", "unit_class": "power"},
+        )
+        self.hass.states.async_set(
+            "sensor.el_toppeffekt_manadsarkiv",
+            "110",
+            {
+                "last_period_month": "2026-12",
+                "last_period_w": 3550,
+                "last_period_tidpunkt": "2026-12-01 00:17",
+            },
+        )
+
+        def hourly(*args):
+            data = readings(*args)
+            data["sensor.price"] = [
+                {"start": row["start"], "state": 12 if i > 1 else -5}
+                for i, row in enumerate(data["sensor.power"])
+            ]
+            return data
+
+        self.stats.side_effect = hourly
+        await self.enable()
+        await self.archive.async_refresh(NOW)
+        fields = self.target.read_text().splitlines()[-1].split(";")
+        self.assertEqual(len(fields), 19)
+        self.assertEqual(
+            fields[12:17],
+            [
+                "2026-12-01 00:17",
+                "-0.0500",
+                "2026-12-01 00:00",
+                "0.1200",
+                "2026-12-01 01:00",
+            ],
+        )
+        self.assertEqual(
+            self.archive.diagnostics["last_write"],
+            {
+                "month": "2026-12",
+                "peak": "tracker",
+                "price": "recorder_hour",
+                "totals": "utility_checked",
+            },
+        )
+
+    async def test_price_cache_complete_month_and_no_stale_utility(self):
+        self.set_utilities(gross="111", reset=FIRST)
+        self.entry.data["price_net"] = "sensor.price"
+        self.metadata.return_value["sensor.price"] = (
+            5,
+            {"unit_of_measurement": "SEK/kWh"},
+        )
+        cache = {
+            f"2026-12-{day:02d}": {
+                "low": -day,
+                "high": day,
+                "low_time": f"2026-12-{day:02d} 01:15",
+                "high_time": f"2026-12-{day:02d} 21:45",
+            }
+            for day in range(1, 32)
+        }
+        await self.enable()
+        await self.archive.async_refresh(NOW, cache)
+        self.assertIn(
+            b";-31.0000;2026-12-31 01:15;31.0000;2026-12-31 21:45;",
+            self.target.read_bytes(),
+        )
+        self.assertEqual(self.archive.diagnostics["last_write"]["totals"], "recorder")
+        self.assertEqual(self.archive.diagnostics["last_write"]["price"], "price_cache")
+
+    async def test_disagreeing_totals_are_quarantined_across_restarts(self):
+        self.set_utilities(gross="999")
+        await self.enable()
+        await self.archive.async_refresh(NOW)
+        self.assertEqual(
+            self.archive.diagnostics["incomplete"], {"2026-12": "utility_mismatch"}
+        )
+        later = self.restart()
+        await later.async_refresh(NOW.replace(month=2))
+        self.assertEqual(later.diagnostics["review_months"], ["2026-12"])
+        self.assertEqual(self.target.read_bytes(), ORIGINAL)
+        self.set_utilities()
+        fixed = self.restart()
+        await fixed.async_refresh(NOW + timedelta(days=1))
+        self.assertEqual(fixed.diagnostics["review_months"], [])
+        self.assertEqual(fixed.diagnostics["month_count"], 2)
+
+    async def test_running_manual_script_and_renamed_automation_stop_copy(self):
+        script = "script.el_manadsarkiv_spara_foregaende_manad"
+        self.hass.states.async_set(script, "on", {"current": 1})
+        with self.assertRaisesRegex(ArchiveError, "legacy_not_stopped"):
+            await self.archive.async_action("migrate_archive", MIGRATE)
+        self.hass.states.async_set(script, "off", {"current": 0})
+        with self.assertRaisesRegex(ArchiveError, "legacy_not_retired"):
+            await self.archive.async_action(
+                "migrate_archive", {"confirm_stopped": True, "retired": True}
+            )
+        self.hass.states.async_set(
+            "automation.renamed",
+            "on",
+            {"id": "el_manadsarkiv_automatisk", "current": 0},
+        )
+        with self.assertRaisesRegex(ArchiveError, "legacy_automation_changed"):
+            await self.archive.async_action("migrate_archive", MIGRATE)
+        self.assertFalse(self.target.exists())
+
+    async def test_legacy_boundary_and_missing_price_time_preserved_exactly(self):
+        data = ORIGINAL.replace(b"2026-11-01;3;", b"2026-12-01;3;").replace(
+            b";;;;;94.5", b";0.0;;0.0;;94.5"
+        )
+        self.source.write_bytes(data)
+        await self.enable()
+        a = self.restart()
+        await a.async_refresh(NOW)
+        self.assertEqual(a.diagnostics["historical_boundary_months"], ["2026-11"])
+        self.assertTrue(self.target.read_bytes().startswith(data))
+        self.assertEqual(a.diagnostics["last_write"]["price"], "missing")
+        self.assertEqual(a.diagnostics["month_count"], 2)
+
+    async def test_missing_power_inconsistent_meter_and_zero_usage(self):
+        await self.enable()
+        for kind, expected in [
+            ("power", "incomplete_statistics"),
+            ("meter", "meter_mismatch"),
+            ("zero", "undefined_average"),
+        ]:
+
+            def bad_data(*args, case=kind):
+                data = readings(*args)
+                if case == "power":
+                    data["sensor.power"].pop(4)
+                elif case == "meter":
+                    data["sensor.meter"][-1]["state"] = 1
+                else:
+                    for row in data["sensor.meter"]:
+                        row.update(sum=0, state=100)
+                return data
+
+            self.stats.side_effect = bad_data
+            a = self.restart()
+            await a.async_refresh(NOW)
+            self.assertEqual(a.diagnostics["incomplete"], {"2026-12": expected})
+            self.assertEqual(self.target.read_bytes(), ORIGINAL)
+
+    async def test_partial_utility_conflict_not_masked_by_unavailable_other_meter(self):
+        self.set_utilities(gross="111")
+        self.hass.states.async_remove("sensor.current_month_energy")
+        await self.enable()
+        await self.archive.async_refresh(NOW)
+        self.assertEqual(self.archive.diagnostics["review_months"], ["2026-12"])
+        self.assertEqual(self.target.read_bytes(), ORIGINAL)
+
+    async def test_service_schema_and_translated_action_fields(self):
+        import json
+        from pathlib import Path
+
+        import yaml
+        from homeassistant.helpers.service import _SERVICES_SCHEMA
+
+        base = (
+            Path(__file__).resolve().parents[2]
+            / "custom_components"
+            / "energy_insights"
+        )
+        services = _SERVICES_SCHEMA(
+            yaml.safe_load((base / "services.yaml").read_text())
+        )
+        for lang in ("sv", "en"):
+            translated = json.loads(
+                (base / "translations" / f"{lang}.json").read_text()
+            )["services"]
+            self.assertEqual(services.keys(), translated.keys())
+            for key, action in services.items():
+                self.assertEqual(
+                    action.get("fields", {}).keys(),
+                    translated[key].get("fields", {}).keys(),
+                )

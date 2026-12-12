@@ -2,18 +2,30 @@
 
 import asyncio
 import logging
+from datetime import datetime
 from functools import partial
 from pathlib import Path
 
 from homeassistant.components.recorder import get_instance
 from homeassistant.components.recorder.statistics import get_metadata
 from homeassistant.helpers.storage import Store
-from homeassistant.util.unit_conversion import EnergyConverter
+from homeassistant.util.unit_conversion import EnergyConverter, PowerConverter
 
-from .archive_csv import Layout, parse
+from .archive_csv import parse
 from .archive_files import ArchiveError, ArchiveFiles, checksum
-from .archive_month import boundaries, format_month, missing_months
-from .const import CONF_COST_GROSS_TOTAL, CONF_COST_NET_TOTAL, CONF_ENERGY_TOTAL, DOMAIN
+from .archive_month import TOTALS, boundaries, format_month, missing_months, next_month
+from .const import (
+    CONF_COST_GROSS_TOTAL,
+    CONF_COST_NET_TOTAL,
+    CONF_CURRENT_MONTH_COST_GROSS,
+    CONF_CURRENT_MONTH_COST_NET,
+    CONF_CURRENT_MONTH_ENERGY,
+    CONF_ENERGY_TOTAL,
+    CONF_POWER,
+    CONF_PRICE_NET,
+    DOMAIN,
+)
+from .cost_intervals import number, price_factor
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -24,19 +36,23 @@ def _inspect(files, state):
         raise ArchiveError("source_changed")
     if snapshot.sha256 not in (state["digest"], state.get("pending")):
         raise ArchiveError("destination_changed")
-    return snapshot, parse(snapshot.data, Layout.from_dict(state["layout"]))
+    return snapshot, parse(snapshot.data)
 
 
-def _prepare(files, layout):
-    snapshot = files.migrate(lambda raw: parse(raw, layout))
-    return snapshot, parse(snapshot.data, layout)
+def _prepare(files):
+    snapshot = files.migrate(parse)
+    return snapshot, parse(snapshot.data)
 
 
-def _sources(fields, config):
-    sources = {"energy_kwh": config.get(CONF_ENERGY_TOTAL)}
-    for basis, key in (("gross", CONF_COST_GROSS_TOTAL), ("net", CONF_COST_NET_TOTAL)):
-        if f"cost_{basis}_sek" in fields or f"avg_price_{basis}_sek_kwh" in fields:
-            sources[f"cost_{basis}_sek"] = config.get(key)
+def _sources(config):
+    sources = {
+        "energy_kwh": config.get(CONF_ENERGY_TOTAL),
+        "cost_gross_sek": config.get(CONF_COST_GROSS_TOTAL),
+        "cost_net_sek": config.get(CONF_COST_NET_TOTAL),
+        "power": config.get(CONF_POWER),
+    }
+    if price := config.get(CONF_PRICE_NET):
+        sources["price"] = price
     if not all(sources.values()) or len(set(sources.values())) != len(sources):
         raise ArchiveError("missing_sources")
     return sources
@@ -90,13 +106,32 @@ class MonthlyArchive:
             "month_count": state.get("count"),
             "last_success": state.get("last_success"),
             "pending_months": self.pending_count,
+            "last_write": state.get("last_write"),
+            "historical_boundary_months": state.get("boundary_months", []),
+            "review_months": state.get("review", []),
             "error": self.error,
             "incomplete": dict(list(self.failed.items())[:5]),
         }
 
     def _guard(self, automation):
+        # Match the package's unique ID even when HA has renamed the entity.
+        for item in self.hass.states.async_all("automation"):
+            if (
+                item.attributes.get("id") == "el_manadsarkiv_automatisk"
+                and item.entity_id != automation
+            ):
+                raise ArchiveError("legacy_automation_changed")
+        script = self.hass.states.get("script.el_manadsarkiv_spara_foregaende_manad")
+        if script and (
+            script.state != "off" or script.attributes.get("current", 0) != 0
+        ):
+            raise ArchiveError("legacy_not_stopped")
         if automation is None:
-            return  # Admin explicitly confirmed permanent retirement.
+            if script or self.hass.services.has_service(
+                "shell_command", "el_manadsarkiv_append"
+            ):
+                raise ArchiveError("legacy_not_retired")
+            return
         state = self.hass.states.get(automation)
         if (
             state is None
@@ -129,6 +164,10 @@ class MonthlyArchive:
                 digest=snapshot.sha256,
                 pending=None,
                 pending_time=None,
+                pending_write=None,
+                last_write=self.state.get("pending_write")
+                if committed
+                else self.state.get("last_write"),
                 last_success=self.state["pending_time"]
                 if committed
                 else self.state.get("last_success"),
@@ -172,14 +211,11 @@ class MonthlyArchive:
             raise ArchiveError("legacy_automation_changed")
         self._guard(automation)
         if action == "migrate_archive":
-            layout = Layout.from_dict(data["layout"])
             if self.state.get("digest"):
-                if layout != Layout.from_dict(self.state["layout"]):
-                    raise ArchiveError("layout_changed")
                 await self._recover()
                 return
             snapshot, ledger = await self.hass.async_add_executor_job(
-                _prepare, self.files, layout
+                _prepare, self.files
             )
             self._guard(automation)
             await self._save(
@@ -187,15 +223,15 @@ class MonthlyArchive:
                 automation=automation,
                 digest=snapshot.sha256,
                 source=snapshot.source_sha256,
-                layout=data["layout"],
+                boundary_months=list(ledger.boundary_months),
                 count=len(ledger.months),
                 last_month=max(ledger.months, default=None),
             )
             return
         if action != "enable_archive" or not self.state.get("digest"):
             raise ArchiveError("migration_required")
-        _, ledger = await self._recover()
-        sources = _sources(ledger.layout.fields, self.entry.data)
+        await self._recover()
+        sources = _sources(self.entry.data)
         self._guard(automation)
         await self._save(
             enabled=True,
@@ -204,26 +240,86 @@ class MonthlyArchive:
             timezone=str(self.first.tzinfo),
         )
 
-    async def _read(self, month, sources):
+    def _previous(self, month, now):
+        """Check each available meter independently at a proven monthly reset."""
+        boundary = next_month(month)
+        if boundary.date() != now.date().replace(day=1):
+            return {}
+        result = {}
+        for field, key in zip(
+            TOTALS,
+            (
+                CONF_CURRENT_MONTH_ENERGY,
+                CONF_CURRENT_MONTH_COST_GROSS,
+                CONF_CURRENT_MONTH_COST_NET,
+            ),
+            strict=True,
+        ):
+            entity = self.entry.data.get(key)
+            state = self.hass.states.get(entity) if entity else None
+            if state is None or state.state in ("unavailable", "unknown"):
+                continue
+            attrs = state.attributes
+            try:
+                reset = datetime.fromisoformat(attrs["last_reset"])
+            except (TypeError, KeyError, ValueError):
+                continue
+            value = number(attrs.get("last_period"))
+            valid_units = {"kWh"} if field == "energy_kwh" else {"SEK", "kr"}
+            if (
+                reset.tzinfo is None
+                or not 0 <= reset.timestamp() - boundary.timestamp() < 60
+                or value is None
+                or attrs.get("unit_of_measurement") not in valid_units
+            ):
+                continue
+            result[field] = value
+        return result
+
+    async def _read(self, month, sources, now, cache):
         ids = set(sources.values())
         metadata = await get_instance(self.hass).async_add_executor_job(
             partial(get_metadata, self.hass, statistic_ids=ids)
         )
+        factor = None
         for field, entity in sources.items():
-            unit = (
-                metadata[entity][1]["unit_of_measurement"]
-                if entity in metadata
-                else None
-            )
-            if unit not in (
-                EnergyConverter.VALID_UNITS if field == "energy_kwh" else {"SEK", "kr"}
-            ):
+            meta = metadata[entity][1] if entity in metadata else {}
+            unit = meta.get("unit_of_measurement")
+            if field == "price":
+                factor = price_factor(unit)
+                if factor is None:
+                    ids.discard(entity)
+                continue
+            if field in ("energy_kwh", "power"):
+                converter, target = (
+                    (EnergyConverter, "kWh")
+                    if field == "energy_kwh"
+                    else (PowerConverter, "kW")
+                )
+                if unit not in converter.VALID_UNITS or (
+                    unit != target
+                    and meta.get("unit_class") not in (None, converter.UNIT_CLASS)
+                ):
+                    raise ArchiveError("unknown_unit")
+            elif unit not in ("SEK", "kr"):
                 raise ArchiveError("unknown_unit")
-        return await self.statistics(
-            ids, *boundaries(month), "hour", {"sum"}, {"energy": "kWh"}
+        statistics = await self.statistics(
+            ids,
+            *boundaries(month),
+            "hour",
+            {"sum", "state", "mean", "max", "min"},
+            {"energy": "kWh", "power": "kW"},
         )
+        peak = self.hass.states.get("sensor.el_toppeffekt_manadsarkiv")
+        context = {
+            "factor": factor,
+            "tracker": dict(peak.attributes) if peak else {},
+            "previous": self._previous(month, now),
+            "cache": cache or {},
+        }
+        return statistics, context
 
-    async def async_refresh(self, now):
+    async def async_refresh(self, now, price_cache=None):
         """One missing month per tick, retry incomplete periods next day or restart."""
         async with self.lock:
             try:
@@ -235,7 +331,7 @@ class MonthlyArchive:
                     return
                 if now.day == 1 and now.hour < 1:
                     return
-                await self._tick(now)
+                await self._tick(now, price_cache)
                 self.error = None
             except Exception as exc:  # noqa: BLE001 - isolate archive faults from dashboard
                 self._report(exc)
@@ -243,9 +339,9 @@ class MonthlyArchive:
                 if self.error != "legacy_not_stopped":
                     self.checked = now.date()
 
-    async def _tick(self, now):
+    async def _tick(self, now, price_cache):
         snapshot, ledger = await self._recover()
-        sources = _sources(ledger.layout.fields, self.entry.data)
+        sources = _sources(self.entry.data)
         if (
             sources != self.state["sources"]
             or str(now.tzinfo) != self.state["timezone"]
@@ -261,18 +357,35 @@ class MonthlyArchive:
         for key, month in pending:
             if key in self.failed:
                 continue
+            review = self.state.get("review", [])
             try:
-                statistics = await self._read(month, sources)
-                updated = await self.hass.async_add_executor_job(
-                    format_month, month, statistics, sources, ledger, snapshot.data
+                if key in review and len(self._previous(month, now)) != len(TOTALS):
+                    raise ArchiveError("utility_mismatch")
+                statistics, context = await self._read(month, sources, now, price_cache)
+                updated, quality = await self.hass.async_add_executor_job(
+                    format_month,
+                    month,
+                    statistics,
+                    sources,
+                    ledger,
+                    snapshot.data,
+                    context,
                 )
             except ArchiveError as exc:
+                if str(exc) == "utility_mismatch" and key not in review:
+                    await self._save(review=[*review, key])
                 self.failed[key] = str(exc)
                 _LOGGER.warning("Monthly CSV archive deferred %s (%s)", key, exc)
                 break
             self._guard(self.state["automation"])
             digest = await self.hass.async_add_executor_job(checksum, updated)
-            await self._save(pending=digest, pending_time=now.isoformat())
+            write = {"month": key, **quality}
+            await self._save(
+                pending=digest,
+                pending_time=now.isoformat(),
+                pending_write=write,
+                review=[item for item in review if item != key],
+            )
             self._guard(self.state["automation"])
             await self.hass.async_add_executor_job(self.files.append, snapshot, updated)
             await self._save(
@@ -280,6 +393,8 @@ class MonthlyArchive:
                 pending=None,
                 pending_time=None,
                 last_success=now.isoformat(),
+                pending_write=None,
+                last_write=write,
                 count=len(ledger.months) + 1,
                 last_month=max(key, self.state["last_month"] or ""),
             )

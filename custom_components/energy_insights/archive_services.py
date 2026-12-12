@@ -39,7 +39,7 @@ def register_archive_services(hass):
         probatio.Optional("retired"): bool,
     }
     for action, fields in (
-        ("migrate_archive", {**guard, probatio.Required("layout"): dict}),
+        ("migrate_archive", guard),
         ("enable_archive", guard),
         ("disable_archive", {}),
     ):

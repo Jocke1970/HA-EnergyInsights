@@ -1,28 +1,48 @@
 # Månadsarkiv på Raspberry Pi med Home Assistant OS
 
-**Arbetsunderlag för b5. Låt b4 och befintlig arkivering fortsätta i drift.** Åtgärderna finns i utvecklingskoden. Innan övergång måste vi kontrollera HA_Garaget/dev, det faktiska CSV-formatet och kostnadsformlerna samt testa en godkänd HACS-beta. Inga ändringar i HA_Garaget eller livekonfigurationen har gjorts. Den preliminära migreringen har inte gått att läsa. Kör den aldrig parallellt med dessa steg.
+**Behåll b4 och nuvarande skrivare tills en godkänd b5 finns i HACS.** Installera aldrig dev i HA. Arkivet är ett separat tillval. B5 startar ingen migrering automatiskt. Ingen ny YAML eller shell-fil behövs i HA_Garaget för att använda åtgärderna. Python-koden och kortet ligger kvar i `/config/custom_components/energy_insights/`. Arkivdata, säkerhetskopior och HA Store ligger utanför HACS.
 
 ## 1. Inventera beroenden
 
-Klassificeringen nedan bygger på Energy Insights-koden i b4 och referenskonfigurationen. Sökvägarna i HA_Garaget är de angivna kontrollpunkterna. Kontrollera aktuellt filnamn, flyttade filer och inkluderingskedja i `dev` samt i live-HA. Spara commit-id från HA_Garaget och notera lokala avvikelser. Förutsätt inte att en fil i repot körs i HA.
+Granskningen gäller [HA_Garaget/dev vid 6ea0fc8](https://github.com/Jocke1970/HA_Garaget/tree/6ea0fc88cb87eb9464112976acdbd69ebdbe2005). `homeassistant/` i repot motsvarar normalt `/config/`. Bekräfta alltid sökvägar, lokala ändringar och entitets-ID:n i live-HA. Ge inte Git-synk eller återläsning av en gammal konfiguration möjlighet att ersätta någon CSV-fil.
 
-| Fil eller funktion | Klass | Vad som behöver kontrolleras |
+### Behåll i drift
+
+| Sökväg | Beroenden och beslut |
+|---|---|
+| `/config/configuration.yaml`, `/config/homeassistant.yaml` | Laddar templates, utility meters och paket via katalog. Recorder använder `/config/gui_recorder.yaml`. `/config/recorder.yaml` är bortkommenterad i den granskade versionen. Kontrollera live innan felsökning av statistik. |
+| `/config/templates/energy.yaml` | Båda kumulativa kostnaderna behövs för arkivet och den befintliga kostnadsvisningen. Även mallar för månadsmedelpris används i den sparade Lovelace-konfigurationen. Behåll hela filen. |
+| `/config/utility_meter.yaml` | Develco ger `hushallsel_idag`, `hushallsel_manad` och `hushallsel_ar`. Kostnadskällorna ger `elkostnad_manad_brutto`, `elkostnad_manad_netto`, `elkostnad_dag_netto` och `elkostnad_ar_netto`. Kostnadsmätarna har `net_consumption: true`. Visa även negativa ändringar. Behåll alla sju. |
+| `/config/packages/energy_untracked.yaml` | Separat analys. `sensor.sparad_effekt` summerar kända enheters effekt. `sensor.osparad_effekt` är max av noll och Develcos momentana effekt minus spårad effekt. Integrationssensorn `untracked_energy_kwh` summerar med vänsterrektanglar i kWh. Delad effektkälla, ingen inmatning i kortet, CE eller CSV. Ingen pooljustering. |
+| `/config/automations.yaml`, `/config/templates/powersaver.yaml` | Andra konsumenter av Nord Pool. Arkivbytet ger ingen grund för avveckling. |
+| `/config/.storage/lovelace.lovelace`, `/config/.storage/lovelace.garage_2_0` om dessa finns live | Exporterna under `homeassistant/lovelace_storage/` visar andra konsumenter av priser, energi, kostnader och medelpris. Kontrollera via HA:s dashboardredigerare. Ändra aldrig Store-filer för hand. |
+
+Behåll `sensor.develco_zhemi101_summering_av_leverans`, `sensor.develco_zhemi101_momentan_efterfragan`, båda Nord Pool-källorna och alla externa kostnadssensorer. Kontrollera att Recorder har timstatistik med rätt enheter och att den finns kvar efter omstart.
+
+### Ersatt i kortet, möjlig avveckling först efter kontroll
+
+| Sökväg | Villkor |
+|---|---|
+| `/config/packages/energy_period_selector.yaml` | Python ersätter periodlistan och Recorder-beräkningarna. Kontrollera alla referenser till `input_select.el_statistik_period`, automationen med id `elstatistik_uppdatera_periodlista` och `sensor.el_statistik_vald_period`. Kortet använder `select.energy_insights_period` och `sensor.energy_insights_statistik` med kompatibilitet för `select.period` och `sensor.statistik`. |
+| `/config/packages/energy_monthly_archive.yaml` | Efter godkänt månadsbyte. Kontrollera först användning av `input_text.el_manadsarkiv_senast_sparad`, händelsen `el_manadsarkiv_snapshot`, `sensor.el_senaste_avslutade_manad` och `sensor.el_toppeffekt_manadsarkiv`. Python skriver CSV och diagnostik. Den gamla händelsen och texthjälparen uppdateras inte av Python. Om någon läser dem behövs en separat övergång före bytet. Utan toppsensorn får man normalt timprecision. |
+| `/config/scripts/el_manadsarkiv_append.sh` | Den äldre varianten skriver till `/config/el_manadsarkiv.csv`. Kontrollera alla anrop via `shell_command`, manuella skript och externa jobb innan eventuell avveckling. |
+| `/config/energy_insights/el_manadsarkiv_append.sh` | Varianten i dev-paketet skriver till den nya platsen. Båda shell-varianterna kan ersätta en redan verifierad månadsrad. Aktivera aldrig dessa parallellt med Python. |
+| `/config/energy_insights/migrate_el_manadsarkiv.sh` | Den förberedda engångsflytten skapar backup i roten och tar bort källan när filerna är identiska. Använd enbart Python-åtgärden i den här guiden. Kopiera inga förberedda hjälpskript eller CSV-filer från GitHub. |
+
+**Okända beroenden.** Kontrollera lokala dashboards, externa jobb, övriga konsumenter av månads- och årsrekord samt `estimerad_el_idag`, som läser `sensor.el_forbrukning_idag`. Behåll dem tills varje konsument är identifierad. Dokumenten `docs/energy-insights-migration.md` och `homeassistant/energy_insights/README.md` i HA_Garaget beskriver en tidigare plan. YAML-paketet läser fortfarande månadsvisa prisrekord från mallar trots uppgiften om direkt Nord Pool-medelpris i migreringsdokumentet.
+
+### Vad kostnaderna innehåller
+
+Båda mallarna i `energy.yaml` triggas av energi- och prisändringar. Vid giltig mätarställning, föregående mätvärde och pris samt `0 < ΔkWh < 100` blir resultatet `round(föregående kostnad + ΔkWh × aktuellt pris, 6)`. Annars ligger kostnaden kvar. `last_energy` uppdateras när aktuell energi och pris är numeriska. Ett stort mätarhopp kan därför falla bort. En lucka i priset kan göra att energi prissätts först med nästa giltiga pris.
+
+| Kumulativ sensor | Priskälla | Månadsvisning |
 |---|---|---|
-| `/config/configuration.yaml`, övriga inkluderade paket och `/config/automations.yaml` | Okänt beroende som kräver ytterligare kontroll | Sök även efter manuella åtgärder, tidsstyrning, återaktivering vid start, skript, externa jobb och andra läsare av CSV. |
-| `/config/templates/energy.yaml` | Fortfarande nödvändigt tills beroendena har verifierats | Följ brutto, netto och kumulativa kostnader hela vägen till pris- och energikällorna. Behåll även hjälpsensorerna. |
-| `/config/utility_meter.yaml` | Fortfarande nödvändigt | Kontrollera respektive källa, period, återställning, negativa värden och användning av föregående period. Behåll samtliga mätare. |
-| `/config/packages/energy_period_selector.yaml` | Periodvalet i kortet är ersatt av Python-backend | Kontrollera först andra kort, automationer, mallar och historiska entitets-ID:n. Filen kan endast avvecklas om inga andra funktioner behöver den. |
-| `/config/packages/energy_monthly_archive.yaml` | Möjligt att avveckla efter verifiering | Identifiera automationens verkliga entitets-ID, alla triggers, dess mallar och anrop till shell_command. Behåll eventuell annan funktionalitet i paketet. |
-| `/config/scripts/el_manadsarkiv_append.sh` | Möjligt att avveckla efter verifiering | Kontrollera skrivväg, argument, kolumnordning, avrundning, månadsnyckel, felhantering, lås och alla anropare. |
-| `HA_Garaget/homeassistant/energy_insights/` och `HA_Garaget/docs/energy-insights-migration.md` | Okänt beroende som kräver ytterligare kontroll | Identifiera tidigare flytt, kopior, skript och säkerhetskopior innan något körs. Hämta aldrig historiska mätdata från GitHub. |
+| `sensor.elkostnad_total_netto` | `sensor.nordpool_kwh_se3_sek_2_10_025` | `sensor.elkostnad_denna_manad_netto` |
+| `sensor.elkostnad_total_brutto` | `sensor.nordpool_kwh_se3_sek_3_10_025` | `sensor.elkostnad_denna_manad` |
 
-### Vad som är verifierat i Energy Insights
+Kommentarerna beskriver netto exklusive skatt och moms och brutto inklusive båda. Ingen av mallarna lägger själv på moms, skatt, påslag, rabatt, nätöverföring, fasta avgifter eller andelar. Verifiera Nord Pool-inställningarna för enhet, moms och tilläggskostnader lokalt och jämför mot faktura innan innehållet betraktas som ekonomiskt fastställt. Månadsmedelpriset är respektive kostnad delad med positiv förbrukning från `sensor.hushallsel_denna_manad`. B5 blandar aldrig in CE-belopp. CE behåller sin befintliga historik i HA Store. En framtida CE-export kräver ett eget versionshanterat format.
 
-- `select.energy_insights_period` och `sensor.energy_insights_statistik` styr kortet. Kortet stöder även `select.period` och `sensor.statistik`. B4 läser historiken från backend utan att läsa CSV. Att graferna fungerar bevisar därför inte att CSV har uppdaterats.
-- Behåll `sensor.develco_zhemi101_summering_av_leverans`, `sensor.develco_zhemi101_momentan_efterfragan` och `sensor.nordpool_kwh_se3_sek_2_10_025`. De försörjer energi, effekt och prisrekord. Kontrollera Recorder och att statistiken finns kvar efter omstart.
-- För avslutad period summerar backend Recorders `change` separat för energi, `sensor.elkostnad_total_brutto` och `sensor.elkostnad_total_netto`. För pågående månad ersätter tillgängliga livevärden från `sensor.hushallsel_denna_manad`, `sensor.elkostnad_denna_manad` och `sensor.elkostnad_denna_manad_netto` respektive periodsumma. Varje medelpris beräknas som motsvarande kostnad delad med positiv energi.
-- Den **externa** formeln per kWh, momsgrund, påslag, rabatt, fast elhandel, fast elnät, överföring, energiskatt och andelar är okända för båda kostnadskedjorna. Följ varje formel via template, eventuell integralsensor och utility meter. Kontrollera först en timme med känt pris och sedan en hel fakturaperiod inklusive fasta avgifter och moms. Begreppen brutto och netto räcker inte för att avgöra vad som ingår.
-- Bevara CE i dess egen revisionshistorik i HA Store. Inga CE-belopp förs in i dessa kolumner. Ingen ny export behövs för kortet. Eventuell framtida CE-export måste ha ett separat versionshanterat format.
+Kortets historik hämtas från backend. Fungerande grafer verifierar därför inte CSV-skrivningen.
 
 ## 2. Förkontroll och säkerhetskopiering
 
@@ -43,7 +63,7 @@ En saknad målkatalog är normal före första migreringen. Kontrollera även gr
 ## 3. Stoppa den gamla skrivaren
 
 1. När en godkänd HACS-beta med arkiveringen finns, installera den via HACS och starta om Core. Kontrollera att `archive.enabled` är falskt. Installera aldrig dev i HA.
-2. Stäng av den identifierade arkiveringsautomationen i **Inställningar → Automationer och scener**. Stoppa pågående körningar. Spärra andra startvägar och invänta att även redan startade shell-processer är klara. Kontrollera att avstängningen består vid omstart, särskilt vid `initial_state`. Bekräfta i **Utvecklarverktyg → Tillstånd** att tillståndet är `off` och `current` är 0. Kör inte automationen manuellt.
+2. Stäng av **El månadsarkiv - automatiskt bokslut** (YAML-id `el_manadsarkiv_automatisk`, normalt 00.15 och efter HA-start med en minuts fördröjning) i **Inställningar → Automationer och scener**. Stoppa pågående körningar. Spärra andra startvägar och invänta att även redan startade shell-processer är klara. Kontrollera att avstängningen består vid omstart, särskilt vid `initial_state`. Bekräfta i **Utvecklarverktyg → Tillstånd** att tillståndet är `off` och `current` är 0. Kontrollera även att `script.el_manadsarkiv_spara_foregaende_manad` är avstängt och att `shell_command.el_manadsarkiv_append` inte körs. Starta ingen av dem manuellt.
 3. Kontrollera båda filerna igen. Upprepa efter väntetid. Spara hash och antal rader lokalt. En fil kan sakna avslutande radbrytning, så använd antal poster och månadsnycklar vid jämförelse.
 
 ```sh
@@ -53,7 +73,7 @@ do
   if [ -f "$f" ]
   then
     sha256sum "$f"
-    awk 'END {print NR}' "$f"
+    awk -F';' 'NR>1 {print $1, NF; if (NF!=19 || seen[$1]++) bad=1} END {print NR-1, "månader"; exit bad}' "$f" || exit 1
     head -n 1 "$f"
   fi
 done
@@ -63,18 +83,15 @@ Fortsätt bara om skrivarna är stoppade och filerna stabila. Python låser kata
 
 ## 4. Migrera och verifiera före aktivering
 
-Kör administratörsåtgärden `energy_insights.migrate_archive` under **Utvecklarverktyg → Åtgärder**. Välj den verkliga avstängda automationen i `legacy_automation` och bekräfta `confirm_stopped`. Ange `retired` endast om den äldre skrivaren är permanent avvecklad och fältet för automationen är tomt.
+Välj administratörsåtgärden `energy_insights.migrate_archive` under **Utvecklarverktyg → Åtgärder**. Välj den verkliga avstängda automationen i `legacy_automation` och bekräfta `confirm_stopped`. Ange `retired` endast om den äldre skrivaren är permanent avvecklad och fältet för automationen är tomt. Kör åtgärden. Migreringen lämnar Python-skrivaren avstängd.
 
-**Formatkontroll återstår.** Utvecklingsversionen kräver ett explicit objekt `layout`. Använd inte en gissad mappning. Ett komplett anrop för referensinstallationen kräver granskning av den riktiga rubriken och skriptet. Följande är gränserna för den nu testade läsaren.
+Ange ingen egen kolumnmappning. Båda arkivskripten och båda filkopiorna i repot har följande rubrik. Livefilen styr alltid historiken.
 
-| Fält | Innehåll |
-|---|---|
-| `header` | Lista med de exakta unika kolumnnamnen i filens ordning |
-| `fields` | En nyckel per kolumn i samma ordning. Exakt en `month` i formatet YYYY-MM. Övriga får vara `energy_kwh`, `cost_gross_sek`, `cost_net_sek`, `avg_price_gross_sek_kwh` eller `avg_price_net_sek_kwh`. |
-| `places` | Lista med `null` för månad och antal decimaler 0–8 för respektive tal |
-| `delimiter`, `decimal` | Avgränsare semikolon, tabulator eller komma. Decimaltecken punkt eller komma, skilt från avgränsaren. |
+```text
+month;energy_kwh;cost_gross_sek;cost_net_sek;avg_price_gross_sek_kwh;avg_price_net_sek_kwh;avg_kwh_day;max_day_kwh;max_day_date;min_day_kwh;min_day_date;peak_power_kw;peak_power_time;min_net_price_sek_kwh;min_net_price_hour;max_net_price_sek_kwh;max_net_price_hour;meter_start_kwh;meter_end_kwh
+```
 
-UTF-8 med eller utan BOM och konsekventa LF eller CRLF stöds. Andra format, extra kolumner, tomma belopp och dubbla månader kräver utredning. Ändra aldrig livefilen för att passa läsaren.
+UTF-8 med eller utan BOM, punkt som decimaltecken, semikolon och konsekventa LF eller CRLF stöds. Gränsen är 16 MiB. Okänd rubrik, dubbletter, ogiltiga värden eller fel antal kolumner stoppar migreringen. Prisrekord får vara tomma. Historiska nollpriser med tom tid lämnas orörda. I båda Git-kopiorna har september en dygnsnotering på första oktober. `historical_boundary_months` markerar sådana äldre gränsdatum. Jämför med live-HA utan att ändra filen. Python avvisar gränsfelet för nya rader.
 
 - Endast källan finns. Åtgärden verifierar innehållet, skapar `/config/energy_insights/backups/el_manadsarkiv-<sha256>.csv`, kontrollerar källan igen och publicerar en byteidentisk kopia i `/config/energy_insights/el_manadsarkiv.csv`. Originalet finns kvar.
 - Båda finns. Före första övertagandet måste de vara identiska. Vid skillnad, behåll båda, identifiera senaste verifierade livehistorik för varje månad och utred manuellt.
@@ -101,13 +118,27 @@ Kontrollera `archive.migration` = `verified`, `enabled` = falskt, `month_count` 
 
 1. Kontrollera att alla saknade avslutade månader från konfigurerad historikstart ska fyllas i. Granska Recorder-enheter, tidszon och statistik mot de gamla beräkningarna innan Python får skriva. Kör `energy_insights.enable_archive` med samma stoppbekräftelse och automation. Nya rader kan tillkomma vid nästa uppdatering.
 2. Kör `ha core check` och fortsätt endast vid godkänt resultat. Starta om med `ha core restart`. Kontrollera åter att den gamla automationen är avstängd, att arkivering är aktiverad och att inga fel syns i Core-loggen. Vänta in en ordinarie uppdatering, normalt inom 15 minuter. Om automationen var otillgänglig vid uppstart kontrolleras den på nytt.
-3. Kontrollera attributet `archive` i Utvecklarverktyg. `status` visar disabled, pending, active, incomplete eller error. `last_month` är senaste månad i filen. `last_success` är tidpunkten för senaste lyckade Python-tillägg och kan vara tom efter kopiering. `pending_months`, `incomplete` (högst fem exempel) och `error` visar återstående arbete. Vid `legacy_not_stopped` kontrolleras automationen. Vid `source_changed`, `destination_changed`, `configuration_changed` eller `store_failed` stoppas båda motorerna för utredning.
+3. Kontrollera attributet `archive` i Utvecklarverktyg. `status` visar disabled, pending, active, incomplete eller error. `last_month` är senaste månad i filen. `last_success` är tidpunkten för senaste lyckade Python-tillägg och kan vara tom efter kopiering. `pending_months`, `incomplete` (högst fem exempel) och `error` visar återstående arbete. `last_write` visar senaste tillagda månad och källorna för summor, effekt och pris. `review_months` visar konflikter med utility meters även efter omstart. Vid `legacy_not_stopped` kontrolleras automationen. Vid `source_changed`, `destination_changed`, `configuration_changed` eller `store_failed` stoppas båda motorerna för utredning.
 4. Motorn behandlar högst en saknad månad per uppdatering, med början tidigast 01.00 lokal tid den första. Timvisa kumulativa Recorder-summor måste finnas från timmen före månaden till och med den sista timmen. Kontrollera saknade statistikpunkter, nollförbrukning med odefinierat medelpris och enheter vid ofullständigt underlag. Försök upprepas nästa dag eller efter omstart. Inga uppskattade kostnader fyller luckor.
 5. Vid första riktiga månadsskiftet, jämför den nya raden mot oberoende mätarvärden, kostnadsunderlag och tidigare metod utan att starta om den gamla skrivaren. Kontrollera att inga andra rader ändrats, att uppdatering och omstart inte skapar dubletter och att nästa Store-läsning ger samma antal månader. Följ CPU, RAM, lagringsutrymme, Recorder-belastning, uppdateringstid och loggar på Pi:n. Ta ny säkerhetskopia. Ingen automatisk gallring sker.
+
+### Kontrollera den nya raden
+
+- Jämför start- och slutställning med energimätarens Recorder-värden på vardera sidan om månaden. Kontrollera att skillnaden motsvarar kWh. Timserierna får inte ha luckor. Nya rader läggs sist, så gå efter månadsnyckeln även när äldre luckor fylls senare.
+- Jämför energi, brutto och netto med respektive `last_period` som den gamla automationen använde. Python jämför varje giltig mätare med Recorder om `last_reset` ligger inom första minuten av denna månad. Vid skillnad på tre decimaler för kWh eller två för kronor spärras månaden med `utility_mismatch`. Kontrollera alla tre mätare och korrigera källfelet medan föregående period fortfarande finns kvar. Vid kvarstående konflikt krävs manuell avstämning. Saknade eller äldre periodvärden ersätts av fullständiga Recorder-summor. `undefined_average` betyder att positiv energi saknas. Inga påhittade nollvärden sparas.
+- Kontrollera genomsnitt per kalenderdag, högsta och lägsta dygn och datum. Sommartid ger 23 eller 25 timmar utan att ändra antalet dagar. Kontrollera toppeffekten i kW. Den gamla toppsensorns minut används endast vid matchande månad, timme och effekt. Annars används Recorder-timmens start.
+- Prisrekord använder i första hand befintliga Nord Pool-rekord för samtliga dagar. Timstatistik ger grövre precision och kan missa en pristopp inom timmen. Vid ofullständigt prisunderlag lämnas de fyra prisfälten tomma och `last_write.price` blir `missing`. Automatiken kompletterar aldrig en redan skriven rad i efterhand.
+- Kontrollera historiken efter tillägg genom att jämföra exakt lika många inledande byte i målfilen som originalets storlek. Om originalet ligger kvar i roten kan detta kontrolleras i terminalen.
+
+```sh
+cd /config || exit 1
+bytes=$(wc -c < el_manadsarkiv.csv) || exit 1
+head -c "$bytes" energy_insights/el_manadsarkiv.csv | cmp - el_manadsarkiv.csv
+```
 
 ## 6. Återställning och senare avveckling
 
 1. Kör `energy_insights.disable_archive`. Kontrollera att `enabled` är falskt även efter omstart. Om åtgärden eller lagringen misslyckas, håll äldre skrivare avstängda och stoppa integrationen före felsökning. Spara båda livefilerna, säkerhetskopiorna och Store tillsammans.
 2. Om rotfilen fortfarande är korrekt och byteidentisk med målet, verifiera att legacy verkligen skriver till den vägen innan den aktiveras igen. Vid behov återgå via HACS till godkänd b4. Om någon fil har nya rader, om rotfilen saknas eller om kontrollerna misslyckas, håll båda skrivarna avstängda. Stäm av per månad, spara separata kopior och återställ endast en verifierad komplett version till den faktiska legacy-sökvägen under manuell kontroll. En gammal backup får aldrig ersätta nytillkommen historik.
 3. Efter återställning, kör Core Check, starta om och kontrollera att endast en skrivare är aktiv. En gammal arkivkontrollsumma kommer att hindra återaktivering efter extern ändring. Utred skillnader och planera ett nytt kontrollerat övertagande. Redigera inte Store för hand.
-4. Först efter godkänt månadsskifte, omstart, återställningskontroll och beroendegranskning kan arkivpaketet och skriptet i tabellen övervägas för avveckling. Kontrollera alla hänvisningar, inklusive shell_command och explicita includes. Periodpaketet har en separat beroendekontroll. Ändringar i HA_Garaget kräver separat godkännande och kompletta granskade ersättningsfiler. Efter en eventuell avveckling, kör Core Check, starta om och återaktivera Python med bekräftad permanent avveckling. Behåll originaldata, utility meters, kostnads-, energi-, effekt- och prissensorer.
+4. Först efter godkänt månadsskifte, omstart, återställningskontroll och beroendegranskning kan arkivpaketet och skriptet i tabellen övervägas för avveckling. Kontrollera alla hänvisningar, inklusive shell_command och explicita includes. Periodpaketet har en separat beroendekontroll. Ändringar i HA_Garaget kräver separat godkännande och kompletta granskade ersättningsfiler. Före en separat godkänd avveckling, stäng av Python och behåll äldre skrivare avstängda. Efter ändring, kör Core Check, starta om och återaktivera Python med bekräftad permanent avveckling när även skriptet och shell-kommandot är borta. Behåll originaldata, utility meters, kostnads-, energi-, effekt- och prissensorer.

@@ -39,9 +39,13 @@ All table amounts exclude VAT. The reduction applies only to eligible consumers 
 | Current month gross and net cost | Separate live overrides for current month | None |
 | Live monthly energy | Current month override | None |
 
-The external cost templates and utility meters are outside this repository. Their precise markup, tax, grid, VAT and allocation coverage cannot be established from their names or totals. Check the actual YAML and bills before designing any combination. The engine never adds its fees to those sources.
+### Legacy formulas and archive boundary
 
-The [b5 archive work](ARCHIVE.md) keeps both cost paths separate. The proposed legacy export uses end minus opening Recorder sums for each external cumulative series, with full hourly coverage checks. Live monthly overrides are unsuitable for closed periods after the reset. A weighted price requires positive kWh. This does not establish which fees the external sensors include or that the original shell export uses identical rounding. Reconcile those formulas before switching writers. Finalized CE amounts stay in their versioned Store.
+Read-only review of HA_Garaget/dev `6ea0fc8` confirmed that both template totals use `round(previous_cost + delta_kWh * current_price, 6)` for a numeric price and meter readings with `0 < delta_kWh < 100`. Otherwise the previous total is retained. The energy baseline advances on valid energy and price, including rejected large deltas. A price outage can move consumption to a later price. Negative prices can reduce both totals. Utility meters allow net consumption.
+
+The net template uses `sensor.nordpool_kwh_se3_sek_2_10_025`. The gross template uses `sensor.nordpool_kwh_se3_sek_3_10_025`. YAML comments describe tax and VAT as excluded and included respectively. Neither calculation explicitly adds VAT, energy tax, markup, grid, fixed fees or a tenant allocation. Check actual upstream VAT and additional-cost settings and compare invoices before assuming the economic meaning of either value. Never add CE components to either series.
+
+The [b5 monthly archive](ARCHIVE.md) retains the externally derived gross and net columns. For each closed month it requires complete hourly sums and meter endpoints, compares valid monthly utility `last_period` readings and holds discrepancies. Cost per kWh requires positive energy. Preserved history is independent of dashboard selection and CE corrections. A future CE export requires its own versioned schema.
 
 Recorder supplies five-minute short-term and hourly long-term statistics. Within each UTC hour the engine uses complete fine data when available, otherwise one full hourly bucket, never both. Energy uses adjacent reset-adjusted sums, with a preceding reading requested across the period boundary. Gaps and decreasing sums cannot establish a valid increment. The active period ends at the last five-minute boundary minus one bucket for Recorder to finish writing.
 

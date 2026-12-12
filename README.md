@@ -2,7 +2,7 @@
 
 Home Assistant integration for advanced electricity usage, cost and historical energy insights.
 
-> **Development** b5 archive work in progress, version unchanged<br>
+> **Development version** `2026.12.0b5` (unreleased)<br>
 > **HACS beta** `2026.12.0b4`<br>
 > **Latest stable:** **2026.10.0 / v2026.10.0**
 
@@ -47,7 +47,7 @@ The Python integration currently provides:
 - 15-minute coordinator refresh
 - Swedish and English translations
 
-## Optional cost engine in 2026.12.0b4
+## Optional cost engine
 
 Enable **Cost engine** in setup or reconfiguration to calculate supplier charges, grid charges, energy tax, VAT and the agreed share of costs. Results appear separately under `calculated_cost` on the statistics sensor. By default the card uses your existing gross and net sensors. After opt-in, a complete or estimated result replaces those amounts in the overview. An incomplete result keeps the original costs with a source label and a notice.
 
@@ -65,7 +65,9 @@ The final step saves all sections and source changes together in Home Assistant'
 
 ## Monthly CSV archive
 
-The [Swedish migration and rollback guide](docs/ARCHIVE.md) describes the b5 work in progress for HA OS. Keep the existing writer in service on b4. The live CSV layout and upstream formulas still need verification. The proposed archive is disabled by default, preserves the root file and keeps backups under `/config/energy_insights/backups/`. It requires no dashboard changes.
+B5 adds opt-in monthly CSV archiving. Keep the existing writer on b4. Before switching on an approved b5 HACS build, follow the [Swedish HA OS migration and rollback guide](docs/ARCHIVE.md). Stop all legacy writers before running `energy_insights.migrate_archive`. It validates the 19-column live file, keeps the original and places SHA-256 backups under `/config/energy_insights/backups/`. Verify the copy before running `energy_insights.enable_archive`. The `disable_archive` action preserves all files.
+
+The backend appends missing closed months using Recorder. Inspect `archive` on `sensor.energy_insights_statistik` for progress, data sources and discrepancies. Historical rows and CE revisions are preserved. No dashboard changes are required.
 
 ## Runtime testing
 

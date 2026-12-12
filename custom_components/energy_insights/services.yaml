@@ -11,10 +11,6 @@ migrate_archive:
     retired:
       selector:
         boolean:
-    layout:
-      required: true
-      selector:
-        object:
 enable_archive:
   fields:
     confirm_stopped:

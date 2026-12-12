@@ -2,13 +2,17 @@
 
 Baseline `98831fb` is the published HACS prerelease [v2026.12.0b4](https://github.com/Jocke1970/HA-EnergyInsights/releases/tag/v2026.12.0b4). The maintainer installed and approved the restored two-column layout, monthly graphs without unnecessary scrolling and the price record start date. Freeze the UI. No b5 release or main promotion is approved.
 
-## b5 archive work in progress
+## b5 — CSV Migration & Legacy Cleanup
 
-- Read [the Swedish HA OS guide](ARCHIVE.md) before any migration. The preliminary HA_Garaget/dev implementation, file moves, legacy cost formulas and real CSV layout remain unverified. GitHub returned 404 for the repository and 403 for Git access. The received specification ends during section 8. Keep all four version strings at b4 until the work is complete.
-- The admin services in `archive_services.py` separate copy/verification from enablement. No automatic migration or change to the existing writer. The operator must stop all external processes. An automation guard checks off and zero running actions. The directory lock only coordinates cooperating processes. Do not run both archive systems.
-- `archive_files.py` uses fixed paths, SHA-256 backups, temporary files, fsync, no-clobber publication for the first copy and atomic replacement for validated appends. Earlier rows and the original stay intact. `archive_csv.py` currently requires an explicitly mapped UTF-8 header. Test layouts are synthetic. Do not deploy them as the reference layout.
-- `archive.py` records opt-in, source bindings, fingerprints and pending byte-image digest in a separate per-entry HA Store. Restart accepts only the previous or intended image. `archive_month.py` checks hourly coverage for missing closed local months. The coordinator tries at most one month per tick, independent of dashboard period. Missing months can be appended out of chronological order. Confirm that all readers key by month. When caught up, a daily integrity check needs no additional Recorder queries or writes.
-- Sensor attribute `archive` exposes status outside Recorder and the card. Monitor CPU, Recorder, disk, boot and the next month change on the Pi. Keep CE, existing totals, utility meters, price sources, power and energy sources intact.
+Development version `2026.12.0b5` continues local archive groundwork `ee566ea`. See [the Swedish HA OS guide](ARCHIVE.md) for the read-only review of HA_Garaget/dev at `6ea0fc8`, exact paths, dependent entities, switch, rollback and retirement criteria. The supplied specification ended during section 8. All 66 b4 tests are retained. The b5 implementation follows the existing dev workflow.
+
+- The original and staged append scripts share a 19-column header. Both can replace an existing row. The proposed shell migration can remove the source or leave a root backup. None of those scripts runs from the integration. Both repository CSV copies were parsed in memory with one historic next-month day warning each. No repository data is shipped or imported as live history.
+- `archive_services.py` registers separate admin migration, enable and disable actions. All external writers must stop first. HA checks the selected automation, the known package automation ID and the manual script. Check other processes manually. Directory locks only coordinate participating writers.
+- `archive_files.py` uses fixed paths, SHA-256 backups, fsync, no-clobber publication for the first copy and atomic replacement for validated appends. `archive_csv.py` validates the fixed header and appends without reserializing earlier rows. Unknown headers, duplicates or file drift block writing.
+- `archive.py` owns the opt-in flag, sources, fingerprint journal and outstanding utility conflicts in a separate atomic HA Store. Restart accepts only the previous or intended image. On a missing month the coordinator requests metadata and one bounded hourly query, with CSV and numerical processing in an executor. Once caught up, the daily integrity check requires no new statistics queries or writes.
+- `archive_month.py` calculates local days from adjacent hourly sums and checks physical meter endpoints. Where available, previous utility readings must agree at the exported precision. Confirmed mismatches remain on hold across restarts. Earlier gaps may be filled after newer rows. Readers must key by month.
+- The latest `archive.last_write` reports utility checks, price and peak provenance. Recorder hour records may miss intra-hour price peaks. Missing optional price records stay blank. The existing price cache can supply a full month of daily records. CE totals never substitute for legacy totals.
+- Monitor archive diagnostics, CPU, Recorder, disk, boot, next month and year rollover on the Pi. Confirm external snapshots have no remaining consumers before switching. Keep all required sources, CE, the existing cost fallback and the independent untracked energy package.
 
 ## b3 runtime observations
 
@@ -60,7 +64,7 @@ node --check custom_components/energy_insights/frontend/energy-insights-card.js
 node --test tests/test_card.mjs
 ```
 
-Local checks passed for 45 standalone Python tests, 34 HA tests and 14 card tests (66 existing and 27 new), plus compilation, JSON, JavaScript syntax and version synchronization. HA tests use real config entry storage in a temporary directory, with platform setup and scheduled reload mocked. Recorder statistics, prices and meter readings are synthetic. Reload tests use fresh Store instances. Card tests use simulated entity states and events.
+Local checks passed for 47 standalone Python tests, 42 HA tests and 14 card tests (66 existing and 37 new), plus compilation, JSON, JavaScript syntax and version synchronization. HA tests use real config entry storage in a temporary directory, with platform setup and scheduled reload mocked. Recorder statistics, prices and meter readings are synthetic. Reload tests use fresh Store instances. Card tests use simulated entity states and events.
 
 The separate browser job runs `python tests/browser/check_layout.py <screenshot-directory>` with Playwright and local Chrome or Chromium. It exercises 300, 360, 400, 450, 480, 500, 520, 600 and 880 px in light and dark themes for all four modes. It checks sizing, four visible months from 480 px, 18-month scrolling, independent offsets after a sensor refresh, keyboard interaction and open sections. The CI artifact `card-screenshots` contains 500 px examples from synthetic states and mock icons. This dependency is for tests only.
 

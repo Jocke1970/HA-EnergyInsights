@@ -206,10 +206,6 @@
         "retired": {
           "name": "Automation permanently retired",
           "description": "Only if the legacy automation no longer exists. Leave the automation field empty in this case."
-        },
-        "layout": {
-          "name": "Verified CSV layout",
-          "description": "Specify the columns, units and number format from the migration guide."
         }
       }
     },

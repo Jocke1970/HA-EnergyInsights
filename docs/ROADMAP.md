@@ -1,6 +1,6 @@
 # Roadmap — full electricity cost engine
 
-2026-12-12 — HACS prerelease `2026.12.0b4` approved in HA. The b5 archive work is in progress with the UI frozen.
+2026-12-12 — HACS prerelease `2026.12.0b4` approved in HA. Development version `2026.12.0b5` keeps the b4 UI frozen. Live archive checks are pending.
 
 ## Scope and principles
 
@@ -32,7 +32,7 @@
 - [x] Versioned daily costs with provenance, restart recovery, historical backfill and explicit recalculation revisions.
 - [x] Expose costs, averages, quality, coverage and forecast inputs as statistics sensor attributes. Clarify billing labels and conditionally display relevant fields.
 - [x] Maintainer reviewed b2 on Raspberry Pi with CE enabled, incomplete terms, Recorder, external sensors and monthly history. See [runtime observations](HANDOFF.md#b2-runtime-observations).
-- [ ] Investigate coverage gaps and differing energy readings, verify a live restart, measure computation time and Recorder load, and check external YAML before any future combination.
+- [ ] Investigate coverage gaps and differing energy readings, verify a live restart, measure computation time and Recorder load, and check live price settings before any future combination.
 
 ### b3 — dashboard
 - [x] Preserve the compact card, automatic IDs, original sources when disabled and labelled fallback on incomplete input. Distinguish estimated and calculated totals. Limit projections to the current month.
@@ -52,11 +52,13 @@
 ### b5 — archive and legacy cleanup
 - [x] Implement separate admin migration, enable and disable actions. Keep files outside HACS. Test interrupted writes, missing months, restart and diagnostics on synthetic data.
 - [x] Document the [dependency inventory, safety checks and rollback](ARCHIVE.md) from the Energy Insights side.
-- [ ] Inspect HA_Garaget/dev migration, actual paths, writer, readers, CSV layout and both external cost formulas. Verify one new row against the original method before rollout.
+- [x] Review HA_Garaget/dev at `6ea0fc8`, both archive scripts, the staged migration, templates, utility meters, period and untracked packages and exported dashboard dependencies. Verify both CSV headers and parse both Git samples in memory.
+- [x] Preserve legacy columns, historical bytes and missing price fields. Flag old day-boundary anomalies. Keep CE exports separate.
+- [x] Verify local calendar calculations, DST, rollover, power, price units, utility conflicts and interrupted Store recovery with automated tests.
+- [ ] Verify actual Nord Pool settings, live writer IDs, external consumers and one new row against the original method before retirement.
 - [ ] Use actual live CSV as source, not stale repository copy; stop writer during migration, back up, compare checksums and verify months; do not overwrite differing files.
-- [ ] Preserve existing CSV schema/history; design optional versioned cost-component exports separately.
 - [ ] Verify next archive write, then retire old package/script only after Python parity and dependency audit.
-- [ ] Review year rollover, period selection and forecast; keep persistent files outside HACS-managed integration.
+- [ ] Verify year rollover, period selection, forecasts, persistence and Recorder load on the Pi.
 
 ### b6 — advanced tariffs and release hardening
 - [ ] Modular optional demand-charge engine (peak count, time windows, seasons, exclusions, interval duration).
@@ -78,5 +80,5 @@ Develop on dev; CI before promotion to beta; install only HACS prereleases for r
 - Grid owner, main fuse, transfer and fixed fees, demand tariff: unknown.
 - Tenant allocation agreement, including responsibility for pool energy: unknown.
 - Meter boundary: rented branch including pool, not whole property.
-- Gross/net inputs inventoried in [COST_ENGINE.md](COST_ENGINE.md). External template formulas and invoice scope remain unverified.
+- Gross/net inputs inventoried in [COST_ENGINE.md](COST_ENGINE.md). Template formulas were verified in HA_Garaget. Upstream price settings and invoice scope remain unverified.
 - Required evidence: retail/grid invoices or tariff sheets and agreed tenant allocation, when available.

@@ -14,26 +14,26 @@ package.__path__ = [
 ]
 sys.modules[package.__name__] = package
 
-from ei_archive.archive_csv import Layout, parse
+from ei_archive.archive_csv import HEADER as TITLE
+from ei_archive.archive_csv import parse
 from ei_archive.archive_files import ArchiveError
 from ei_archive.archive_month import boundaries, missing_months, monthly_values
 
-LAYOUT = Layout(
-    ("M", "E", "C"), ("month", "energy_kwh", "cost_net_sek"), (None, 3, 2), ";", ","
-)
-HEADER = b"\xef\xbb\xbfM;E;C\r\n"
-ROW = b"2026-03;31,235;-1,25"
+HEADER = b"\xef\xbb\xbf" + TITLE.encode() + b"\r\n"
+ROW = b"2026-03;31.235;-1.25;0.00;-0.04;0;1;2;2026-03-01;0;2026-03-02;5;2026-03-02 18:25;0.0;;0.0;;100;131.235"
 TZ = ZoneInfo("Europe/Stockholm")
 MARCH = datetime(2026, 3, 1, tzinfo=TZ)
-SOURCE = {"energy_kwh": "meter", "cost_net_sek": "net"}
+SOURCE = {"energy_kwh": "meter", "cost_net_sek": "net", "cost_gross_sek": "gross"}
 
 
 def stats(month):
     start, end = (int(t.timestamp()) for t in boundaries(month))
     return {
         "meter": [
-            {"start": t, "sum": i} for i, t in enumerate(range(start, end, 3600))
+            {"start": t, "sum": i, "state": 10 + i}
+            for i, t in enumerate(range(start, end, 3600))
         ],
+        "gross": [{"start": t, "sum": 0} for t in range(start, end, 3600)],
         "net": [{"start": t, "sum": -i} for i, t in enumerate(range(start, end, 3600))],
     }
 
@@ -74,19 +74,28 @@ class MonthTests(unittest.TestCase):
             monthly_values(MARCH, data, SOURCE)
 
     def test_preserve_bom_history_and_newlines_with_or_without_final_break(self):
-        values = {
-            "month": "2026-04",
-            "energy_kwh": Decimal(0),
-            "cost_net_sek": Decimal("-3.12"),
-        }
-        for raw in (HEADER + ROW, HEADER + ROW + b"\r\n"):
-            ledger = parse(raw, LAYOUT)
-            self.assertEqual(
-                ledger.append(raw, values),
-                HEADER + ROW + b"\r\n2026-04;0,000;-3,12\r\n",
+        values = monthly_values(MARCH, stats(MARCH), SOURCE)
+        values.update(
+            peak_power_kw=Decimal("3.55"),
+            peak_power_time="2026-03-01 01:15",
+            avg_kwh_day=Decimal("23.968"),
+            avg_price_gross_sek_kwh=0,
+            avg_price_net_sek_kwh=-1,
+        )
+        old = ROW.replace(b"2026-03", b"2026-02")
+        for raw in (HEADER + old, HEADER + old + b"\r\n"):
+            ledger = parse(raw)
+            updated = ledger.append(raw, values)
+            self.assertTrue(
+                updated.startswith(
+                    HEADER + old + b"\r\n2026-03;743.000;0.00;-743.00;0.0000;-1.0000;"
+                )
+            )
+            self.assertTrue(
+                updated.endswith(b";3.550;2026-03-01 01:15;;;;;10.000;753.000\r\n")
             )
             with self.assertRaisesRegex(ArchiveError, "duplicate_month"):
-                ledger.append(raw, dict(values, month="2026-03"))
+                ledger.append(raw, dict(values, month="2026-02"))
             with self.assertRaisesRegex(ArchiveError, "incomplete"):
                 ledger.append(raw, dict(values, energy_kwh=None))
 
@@ -96,7 +105,10 @@ class MonthTests(unittest.TestCase):
             ROW,
             b"\xff",
             HEADER + ROW + b"\r\n" + ROW,
-            HEADER + b"2026-13;1;2",
+            HEADER + ROW.replace(b"2026-03", b"2026-13"),
+            HEADER + ROW.replace(b"31.235", b"NaN"),
+            HEADER + ROW.replace(b"2026-03-02", b"2026-04-02"),
+            HEADER + ROW.replace(b"18:25", b"28:25"),
             HEADER + ROW + b";",
             HEADER + ROW + b"\n",
             HEADER + b"2026-10;NaN;5",
@@ -104,4 +116,35 @@ class MonthTests(unittest.TestCase):
             HEADER + b"2026-02;;5",
         ):
             with self.subTest(raw=raw), self.assertRaises(ArchiveError):
-                parse(raw, LAYOUT)
+                parse(raw)
+
+    def test_calendar_extrema_and_next_month_bucket_exclusion(self):
+        for month, day, hours, kind in [
+            (MARCH, "2026-03-29", 23, "min"),
+            (MARCH.replace(month=10), "2026-10-25", 25, "max"),
+        ]:
+            data = stats(month)
+            for series in data.values():
+                series.append(
+                    {"start": int(boundaries(month)[1].timestamp()), "sum": 999999}
+                )
+            result = monthly_values(month, data, SOURCE)
+            self.assertEqual(result[f"{kind}_day_kwh"], hours)
+            self.assertEqual(result[f"{kind}_day_date"], day)
+            self.assertEqual(
+                result["meter_end_kwh"] - result["meter_start_kwh"],
+                result["energy_kwh"],
+            )
+
+    def test_no_new_boundary_error(self):
+        values = monthly_values(MARCH, stats(MARCH), SOURCE)
+        values.update(
+            min_day_date="2026-04-01",
+            peak_power_kw=1,
+            peak_power_time="2026-03-02 12:00",
+            avg_price_gross_sek_kwh=0,
+            avg_price_net_sek_kwh=-1,
+            avg_kwh_day=24,
+        )
+        with self.assertRaisesRegex(ArchiveError, "verification_failed"):
+            parse(HEADER).append(HEADER, values)

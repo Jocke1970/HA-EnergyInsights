@@ -1070,7 +1070,9 @@ class EnergyInsightsCoordinator(DataUpdateCoordinator[EnergyInsightsData]):
                 observed_days=price_days,
             )
 
-        await self.archive.async_refresh(now)
+        await self.archive.async_refresh(
+            now, self._price_days if nordpool_records is not None else None
+        )
         monthly_history = _monthly_history(
             history_stats,
             energy_id,

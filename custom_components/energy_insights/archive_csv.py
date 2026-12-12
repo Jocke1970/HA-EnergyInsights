@@ -1,113 +1,105 @@
-"""Lossless append to a reviewed CSV layout. Never reserialize earlier rows."""
+"""HA_Garaget monthly CSV. Preserve the entire original byte prefix."""
 
 import csv
 import io
 import re
+from calendar import monthrange
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, datetime
 
 from .archive_files import ArchiveError
 
-
-@dataclass(frozen=True)
-class Layout:
-    header: tuple[str, ...]
-    fields: tuple[str, ...]
-    places: tuple[int | None, ...]
-    delimiter: str
-    decimal: str
-
-    @classmethod
-    def from_dict(cls, data):
-        """Require an explicit, one-to-one description of every header column."""
-        try:
-            if set(data) != {
-                "header",
-                "fields",
-                "places",
-                "delimiter",
-                "decimal",
-            } or any(
-                not isinstance(data[key], list)
-                for key in ("header", "fields", "places")
-            ):
-                raise ArchiveError("invalid_layout")
-            layout = cls(
-                tuple(data["header"]),
-                tuple(data["fields"]),
-                tuple(data["places"]),
-                data["delimiter"],
-                data["decimal"],
-            )
-            n = len(layout.header)
-            if (
-                not 2 <= n <= 6
-                or n != len(set(layout.header))
-                or any(
-                    not isinstance(item, str) or not item.strip()
-                    for item in layout.header
-                )
-                or len(layout.fields) != n
-                or len(set(layout.fields)) != n
-                or len(layout.places) != n
-                or "month" not in layout.fields
-                or not set(layout.fields)
-                <= {
-                    "month",
-                    "energy_kwh",
-                    "cost_gross_sek",
-                    "cost_net_sek",
-                    "avg_price_net_sek_kwh",
-                    "avg_price_gross_sek_kwh",
-                }
-                or layout.delimiter not in (";", ",", "\t")
-                or layout.decimal not in (".", ",")
-                or layout.delimiter == layout.decimal
-                or any(
-                    (
-                        p is not None
-                        if k == "month"
-                        else type(p) is not int or not 0 <= p <= 8
-                    )
-                    for k, p in zip(layout.fields, layout.places, strict=True)
-                )
-            ):
-                raise ArchiveError("invalid_layout")
-            return layout
-        except (KeyError, TypeError) as exc:
-            raise ArchiveError("invalid_layout") from exc
+# Both append scripts use the same columns. None marks a date or time.
+COLUMNS = {
+    "month": None,
+    "energy_kwh": 3,
+    "cost_gross_sek": 2,
+    "cost_net_sek": 2,
+    "avg_price_gross_sek_kwh": 4,
+    "avg_price_net_sek_kwh": 4,
+    "avg_kwh_day": 3,
+    "max_day_kwh": 3,
+    "max_day_date": None,
+    "min_day_kwh": 3,
+    "min_day_date": None,
+    "peak_power_kw": 3,
+    "peak_power_time": None,
+    "min_net_price_sek_kwh": 4,
+    "min_net_price_hour": None,
+    "max_net_price_sek_kwh": 4,
+    "max_net_price_hour": None,
+    "meter_start_kwh": 3,
+    "meter_end_kwh": 3,
+}
+HEADER = ";".join(COLUMNS)
+OPTIONAL = frozenset(key for key in COLUMNS if "_net_price_" in key)
+NUMBER = re.compile(r"[+-]?[0-9]+(?:\.[0-9]+)?")
 
 
 @dataclass(frozen=True)
 class Ledger:
-    layout: Layout
     months: frozenset[str]
     newline: str
+    boundary_months: tuple[str, ...]
 
     def append(self, raw, values):
         if values["month"] in self.months:
             raise ArchiveError("duplicate_month")
         row = []
-        for field, places in zip(self.layout.fields, self.layout.places, strict=True):
+        for field, places in COLUMNS.items():
             value = values.get(field)
             if value is None:
-                raise ArchiveError("incomplete_statistics")
-            if places is not None:
-                value = f"{value:.{places}f}".replace(".", self.layout.decimal)
+                if field not in OPTIONAL:
+                    raise ArchiveError("incomplete_statistics")
+                value = ""
+            elif places is not None:
+                value = f"{value:.{places}f}"
             row.append(value)
-        output = io.StringIO(newline="")
-        if not raw.endswith(b"\n"):
-            output.write(self.newline)
-        csv.writer(
-            output, delimiter=self.layout.delimiter, lineterminator=self.newline
-        ).writerow(row)
-        updated = raw + output.getvalue().encode("utf-8")
-        if parse(updated, self.layout).months != self.months | {values["month"]}:
+        prefix = "" if raw.endswith(b"\n") else self.newline
+        updated = raw + (prefix + ";".join(row) + self.newline).encode()
+        verified = parse(updated)
+        if values[
+            "month"
+        ] in verified.boundary_months or verified.months != self.months | {
+            values["month"]
+        }:
             raise ArchiveError("verification_failed")
         return updated
 
 
-def parse(raw: bytes, layout: Layout) -> Ledger:
+def _validate(row):
+    if len(row) != len(COLUMNS):
+        raise ArchiveError("invalid_csv")
+    month = row[0]
+    if not re.fullmatch(r"[0-9]{4}-[0-9]{2}", month):
+        raise ArchiveError("invalid_month")
+    first = date.fromisoformat(month + "-01")
+    boundary = False
+    for (field, places), value in zip(COLUMNS.items(), row, strict=True):
+        # Historic records may have blank prices or zero with a blank timestamp.
+        if field == "month" or (not value and field in OPTIONAL):
+            continue
+        if places is not None:
+            if not NUMBER.fullmatch(value):
+                raise ArchiveError("invalid_amount")
+        else:
+            fmt = "%Y-%m-%d" if field.endswith("_date") else "%Y-%m-%d %H:%M"
+            parsed = datetime.strptime(value, fmt)
+            if parsed.strftime(fmt) != value:
+                raise ArchiveError("invalid_timestamp")
+            if not value.startswith(month + "-"):
+                # Older day queries included the first bucket of the next month.
+                if (
+                    not field.endswith("_date")
+                    or (parsed.date() - first).days
+                    != monthrange(first.year, first.month)[1]
+                ):
+                    raise ArchiveError("invalid_timestamp")
+                boundary = True
+    return boundary
+
+
+def parse(raw: bytes) -> Ledger:
     """Reject ambiguous data before publishing a backup or taking ownership."""
     try:
         text = raw.decode("utf-8-sig")
@@ -115,28 +107,17 @@ def parse(raw: bytes, layout: Layout) -> Ledger:
         stripped = text.replace(newline, "")
         if "\r" in stripped or "\n" in stripped or "\0" in text:
             raise ArchiveError("invalid_csv")
-        rows = csv.reader(
-            io.StringIO(text, newline=""), delimiter=layout.delimiter, strict=True
-        )
-        if tuple(next(rows, ())) != layout.header:
+        rows = csv.reader(io.StringIO(text, newline=""), delimiter=";", strict=True)
+        if tuple(next(rows, ())) != tuple(COLUMNS):
             raise ArchiveError("unknown_header")
         months = set()
-        numeric = re.compile(
-            r"[+-]?[0-9]+(?:" + re.escape(layout.decimal) + r"[0-9]+)?"
-        )
+        boundary_months = []
         for row in rows:
-            if len(row) != len(layout.fields):
-                raise ArchiveError("invalid_csv")
-            for key, value in zip(layout.fields, row, strict=True):
-                if key == "month":
-                    if not re.fullmatch(r"[0-9]{4}-[0-9]{2}", value):
-                        raise ArchiveError("invalid_month")
-                    date.fromisoformat(value + "-01")
-                    if value in months:
-                        raise ArchiveError("duplicate_month")
-                    months.add(value)
-                elif not numeric.fullmatch(value):
-                    raise ArchiveError("invalid_amount")
-        return Ledger(layout, frozenset(months), newline)
+            if _validate(row):
+                boundary_months.append(row[0])
+            if row[0] in months:
+                raise ArchiveError("duplicate_month")
+            months.add(row[0])
+        return Ledger(frozenset(months), newline, tuple(boundary_months))
     except (csv.Error, ValueError) as exc:
         raise ArchiveError("invalid_csv") from exc

@@ -206,10 +206,6 @@
         "retired": {
           "name": "Automationen är permanent avvecklad",
           "description": "Endast om den äldre automationen inte längre finns. Lämna då automationsfältet tomt."
-        },
-        "layout": {
-          "name": "Verifierat CSV-format",
-          "description": "Ange kolumner, enheter och talformat enligt migreringsguiden."
         }
       }
     },
