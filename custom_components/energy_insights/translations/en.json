@@ -14,7 +14,8 @@
           "current_month_cost_gross": "Current month gross cost",
           "current_month_cost_net": "Current month net cost",
           "history_start": "History starts",
-          "price_net": "Net Nord Pool price"
+          "price_net": "Net Nord Pool price",
+          "add_contracts": "Add contract terms (optional)"
         },
         "data_description": {
           "energy_total": "A cumulative energy sensor used by the Energy dashboard, normally in kWh.",
@@ -25,7 +26,8 @@
           "current_month_cost_gross": "Optional live monthly gross cost sensor.",
           "current_month_cost_net": "Optional live monthly net cost sensor.",
           "history_start": "First month to include in the period selector.",
-          "price_net": "Optional entity ID for electricity price excluding tax and VAT, for example sensor.nordpool_kwh_se3_sek_2_10_025. Used for monthly and yearly price records."
+          "price_net": "Optional entity ID for electricity price excluding tax and VAT, for example sensor.nordpool_kwh_se3_sek_2_10_025. Used for monthly and yearly price records.",
+          "add_contracts": "Select one or more sections to add dated terms. Leave blank to keep existing settings. Contracts do not yet affect costs."
         }
       },
       "reconfigure": {
@@ -40,16 +42,68 @@
           "current_month_cost_gross": "Current month gross cost",
           "current_month_cost_net": "Current month net cost",
           "history_start": "History starts",
-          "price_net": "Net Nord Pool price"
+          "price_net": "Net Nord Pool price",
+          "add_contracts": "Add contract terms (optional)"
+        },
+        "data_description": {
+          "add_contracts": "Select one or more sections to add dated terms. Leave blank to keep existing settings. Contracts do not yet affect costs."
+        }
+      },
+      "retail": {
+        "title": "Electricity supply",
+        "description": "Saved start dates • {dates}\n\nEnter all known terms for the new date. Blank fields mean unknown. Enter 0 for zero. Enter a fixed price only for a fixed-price contract.",
+        "data": {
+          "effective_from": "Effective from",
+          "provider": "Provider",
+          "vat_basis": "VAT basis for entered amounts",
+          "monthly_fee_sek": "Fixed fee (SEK/month)",
+          "price_model": "Price model",
+          "fixed_price_sek_kwh": "Fixed price (SEK/kWh)",
+          "markup_sek_kwh": "Markup or discount (SEK/kWh)",
+          "price_entity": "External price sensor"
+        }
+      },
+      "grid": {
+        "title": "Electricity grid",
+        "description": "Saved start dates • {dates}\n\nEnter all known terms for the new date. Blank fields mean unknown. Enter 0 for zero. Leave the demand charge field blank if it is unknown.",
+        "data": {
+          "effective_from": "Effective from",
+          "provider": "Provider",
+          "vat_basis": "VAT basis for entered amounts",
+          "monthly_fee_sek": "Fixed fee (SEK/month)",
+          "fuse_ampere": "Main fuse (A)",
+          "transfer_sek_kwh": "Transfer charge (SEK/kWh)",
+          "demand_charge_applies": "Does a demand charge apply?"
+        }
+      },
+      "billing": {
+        "title": "Billing agreement",
+        "description": "Saved start dates • {dates}\n\nEnter all known terms for the new date. Blank fields mean unknown. Enter 0 for zero. For each fixed fee, enter either a percentage or an agreed monthly amount. Use the terms agreed with the biller.",
+        "data": {
+          "effective_from": "Effective from",
+          "mode": "Billing mode",
+          "measured_energy_share_percent": "Share of metered energy (%)",
+          "retail_fixed_percent": "Retail fee share (%)",
+          "retail_fixed_monthly_sek": "Retail fee agreed amount (SEK/month)",
+          "grid_fixed_percent": "Grid fee share (%)",
+          "grid_fixed_monthly_sek": "Grid fee agreed amount (SEK/month)",
+          "demand_fixed_percent": "Demand charge share (%)",
+          "demand_fixed_monthly_sek": "Demand charge agreed amount (SEK/month)"
         }
       }
     },
     "abort": {
       "single_instance_allowed": "Only one Energy Insights instance can be configured.",
-      "reconfigure_successful": "Energy Insights was reconfigured successfully."
+      "reconfigure_successful": "Energy Insights was reconfigured successfully.",
+      "invalid_contract_history": "The contract history could not be read. No changes were saved.",
+      "configuration_changed": "The settings changed during configuration. Restart the configuration flow."
     },
     "error": {
-      "entity_not_found": "The entity does not exist in Home Assistant."
+      "entity_not_found": "The entity does not exist in Home Assistant.",
+      "duplicate_date": "Terms already exist for this start date. Choose a different date.",
+      "invalid_retail": "Check the amounts and price model. Only the markup may be negative. A fixed price requires the fixed price model.",
+      "invalid_grid": "Fees must be at least zero. Enter a positive whole number for the fuse rating.",
+      "invalid_billing": "Enter 0–100% or a non-negative amount per fee. Do not fill in both fields for the same fee."
     }
   },
   "entity": {
@@ -61,6 +115,40 @@
     "sensor": {
       "statistics": {
         "name": "Statistics"
+      }
+    }
+  },
+  "selector": {
+    "add_contracts": {
+      "options": {
+        "retail": "Electricity supply",
+        "grid": "Electricity grid",
+        "billing": "Billing agreement"
+      }
+    },
+    "vat_basis": {
+      "options": {
+        "included": "Including VAT",
+        "excluded": "Excluding VAT"
+      }
+    },
+    "price_model": {
+      "options": {
+        "spot": "Spot price",
+        "fixed": "Fixed price",
+        "monthly_variable": "Monthly variable price"
+      }
+    },
+    "mode": {
+      "options": {
+        "direct": "Direct subscription",
+        "submeter": "Submeter"
+      }
+    },
+    "demand_charge_applies": {
+      "options": {
+        "yes": "Yes",
+        "no": "No"
       }
     }
   }

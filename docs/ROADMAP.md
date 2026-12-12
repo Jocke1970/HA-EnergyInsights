@@ -1,6 +1,6 @@
 # Roadmap — full electricity cost engine
 
-Status: planned, 2026-12-12. Baseline: 2026.10.1b4. Target series: 2026.12.0 (provisional; use actual release month if delayed).
+2026-12-12 — b1 implemented for development and local validation. Baseline `2026.10.1b4`. Development version `2026.12.0b1` awaits review and release approval.
 
 ## Scope and principles
 
@@ -12,15 +12,16 @@ Status: planned, 2026-12-12. Baseline: 2026.10.1b4. Target series: 2026.12.0 (pr
 - Preserve historical costs and provenance; distinguish measured, calculated, estimated and incomplete amounts. No retroactive application of current tariffs.
 - English internal keys, Swedish/English UI; all calculation in Python, JS presentation only.
 
-## Planned milestones
+## Milestones
 
 ### b1 — contract model and configuration
-- [ ] Versioned contract model with effective local dates, independent retail/grid schedules.
-- [ ] Retail: provider, spot/fixed/monthly variable price model, markup, monthly fee, VAT basis, optional external price source.
-- [ ] Grid: provider, optional fuse rating, transfer charge, monthly subscription, optional time-dependent tariffs.
-- [ ] Tenant mode: independently allocated fixed fees (0–100% or agreed fixed amount), variable charges and explicit billing agreement; unknown allocations remain incomplete.
-- [ ] Config flow/reconfigure with validation, optional values and legacy compatibility; translations.
-- [ ] Define storage schema, atomic writes and migration; consider HA config entry/Store for settings, dedicated data directory for exports.
+- [x] Independent retail, grid and billing histories with inclusive local dates and duplicate protection.
+- [x] Retail provider, spot/fixed/monthly variable price model, markup, fixed price, monthly fee, VAT basis and optional external price source.
+- [x] Grid provider, optional fuse rating, transfer charge, monthly subscription, VAT basis and optional demand charge flag. Time windows remain in b5.
+- [x] Optional direct/submeter agreement, measured energy share and independent retail/grid/demand fee allocations by percentage or monthly amount.
+- [x] Setup and reconfiguration in Swedish and English. Unknown values stay blank. Legacy sources work without a contract.
+- [x] Versioned config entry data, one update after validation, lazy initialization and disk reload test. See [HANDOFF.md](HANDOFF.md) for storage details.
+- [ ] Review CI for the new revision. After approval, smoke-test the HACS prerelease with a legacy installation and a new entry.
 
 ### b2 — cost engine and tariff history
 - [ ] Pure calculation functions with unit normalization, explicit VAT treatment and cost breakdown.

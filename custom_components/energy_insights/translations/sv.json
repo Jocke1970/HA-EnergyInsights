@@ -14,7 +14,8 @@
           "current_month_cost_gross": "Bruttokostnad innevarande månad",
           "current_month_cost_net": "Nettokostnad innevarande månad",
           "history_start": "Historik startar",
-          "price_net": "Nordpoolpris netto"
+          "price_net": "Nordpoolpris netto",
+          "add_contracts": "Lägg till avtalsvillkor (valfritt)"
         },
         "data_description": {
           "energy_total": "Kumulativ energisensor som normalt även används av Energy Dashboard, vanligtvis i kWh.",
@@ -25,7 +26,8 @@
           "current_month_cost_gross": "Valfri live-sensor för månadens bruttokostnad.",
           "current_month_cost_net": "Valfri live-sensor för månadens nettokostnad.",
           "history_start": "Första månad som ska visas i periodväljaren.",
-          "price_net": "Valfritt entity-id för elpris exklusive skatt och moms, t.ex. sensor.nordpool_kwh_se3_sek_2_10_025. Används för månads- och årsrekord."
+          "price_net": "Valfritt entity-id för elpris exklusive skatt och moms, t.ex. sensor.nordpool_kwh_se3_sek_2_10_025. Används för månads- och årsrekord.",
+          "add_contracts": "Välj en eller flera delar för att lägga till nya villkor från ett visst datum. Lämna tomt för att behålla nuvarande inställningar. Avtalen påverkar ännu inte kostnaderna."
         }
       },
       "reconfigure": {
@@ -40,16 +42,68 @@
           "current_month_cost_gross": "Bruttokostnad innevarande månad",
           "current_month_cost_net": "Nettokostnad innevarande månad",
           "history_start": "Historik startar",
-          "price_net": "Nordpoolpris netto"
+          "price_net": "Nordpoolpris netto",
+          "add_contracts": "Lägg till avtalsvillkor (valfritt)"
+        },
+        "data_description": {
+          "add_contracts": "Välj en eller flera delar för att lägga till nya villkor från ett visst datum. Lämna tomt för att behålla nuvarande inställningar. Avtalen påverkar ännu inte kostnaderna."
+        }
+      },
+      "retail": {
+        "title": "Elhandel",
+        "description": "Sparade startdatum • {dates}\n\nAnge alla kända villkor för det nya datumet. Tomma fält betyder okänt. Ange 0 för noll. Ange fast elpris endast för fastprisavtal.",
+        "data": {
+          "effective_from": "Gäller från och med",
+          "provider": "Företag",
+          "vat_basis": "Moms för angivna belopp",
+          "monthly_fee_sek": "Fast avgift (kr/månad)",
+          "price_model": "Prismodell",
+          "fixed_price_sek_kwh": "Fast elpris (kr/kWh)",
+          "markup_sek_kwh": "Påslag eller rabatt (kr/kWh)",
+          "price_entity": "Extern prissensor"
+        }
+      },
+      "grid": {
+        "title": "Elnät",
+        "description": "Sparade startdatum • {dates}\n\nAnge alla kända villkor för det nya datumet. Tomma fält betyder okänt. Ange 0 för noll. Lämna frågan om effektavgift tom om du är osäker.",
+        "data": {
+          "effective_from": "Gäller från och med",
+          "provider": "Företag",
+          "vat_basis": "Moms för angivna belopp",
+          "monthly_fee_sek": "Fast avgift (kr/månad)",
+          "fuse_ampere": "Huvudsäkring (A)",
+          "transfer_sek_kwh": "Överföringsavgift (kr/kWh)",
+          "demand_charge_applies": "Gäller effektavgift?"
+        }
+      },
+      "billing": {
+        "title": "Debiteringsavtal",
+        "description": "Sparade startdatum • {dates}\n\nAnge alla kända villkor för det nya datumet. Tomma fält betyder okänt. Ange 0 för noll. Ange antingen andel eller avtalat månadsbelopp för varje fast avgift. Utgå från avtalet med den som fakturerar.",
+        "data": {
+          "effective_from": "Gäller från och med",
+          "mode": "Debiteringsform",
+          "measured_energy_share_percent": "Andel av uppmätt energi (%)",
+          "retail_fixed_percent": "Elhandel – andel (%)",
+          "retail_fixed_monthly_sek": "Elhandel – avtalat belopp (kr/månad)",
+          "grid_fixed_percent": "Elnät – andel (%)",
+          "grid_fixed_monthly_sek": "Elnät – avtalat belopp (kr/månad)",
+          "demand_fixed_percent": "Effektavgift – andel (%)",
+          "demand_fixed_monthly_sek": "Effektavgift – avtalat belopp (kr/månad)"
         }
       }
     },
     "abort": {
       "single_instance_allowed": "Endast en Energy Insights-instans kan konfigureras.",
-      "reconfigure_successful": "Energy Insights har konfigurerats om."
+      "reconfigure_successful": "Energy Insights har konfigurerats om.",
+      "invalid_contract_history": "Det går inte att läsa avtalshistoriken. Inga ändringar har sparats.",
+      "configuration_changed": "Inställningarna har ändrats under tiden. Starta om konfigureringen."
     },
     "error": {
-      "entity_not_found": "Entiteten finns inte i Home Assistant."
+      "entity_not_found": "Entiteten finns inte i Home Assistant.",
+      "duplicate_date": "Det finns redan villkor för detta startdatum. Välj ett annat datum.",
+      "invalid_retail": "Kontrollera beloppen och prismodellen. Bara påslaget får vara negativt. Fast elpris kräver fastprisavtal.",
+      "invalid_grid": "Avgifter måste vara minst noll. Ange huvudsäkringen som ett positivt heltal.",
+      "invalid_billing": "Ange 0–100 % eller ett belopp på minst noll per avgift. Fyll inte i båda fälten för samma avgift."
     }
   },
   "entity": {
@@ -61,6 +115,40 @@
     "sensor": {
       "statistics": {
         "name": "Statistik"
+      }
+    }
+  },
+  "selector": {
+    "add_contracts": {
+      "options": {
+        "retail": "Elhandel",
+        "grid": "Elnät",
+        "billing": "Debiteringsavtal"
+      }
+    },
+    "vat_basis": {
+      "options": {
+        "included": "Inklusive moms",
+        "excluded": "Exklusive moms"
+      }
+    },
+    "price_model": {
+      "options": {
+        "spot": "Spotpris",
+        "fixed": "Fast pris",
+        "monthly_variable": "Rörligt månadspris"
+      }
+    },
+    "mode": {
+      "options": {
+        "direct": "Eget abonnemang",
+        "submeter": "Undermätning"
+      }
+    },
+    "demand_charge_applies": {
+      "options": {
+        "yes": "Ja",
+        "no": "Nej"
       }
     }
   }

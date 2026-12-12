@@ -2,24 +2,16 @@
 
 Home Assistant integration for advanced electricity usage, cost and historical energy insights.
 
-> **Development branch:** `2026.10.1b4`  
+> **Development version (unreleased)** `2026.12.0b1`<br>
 > **Latest stable:** **2026.10.0 / v2026.10.0**
 
 ## Goal
 
-Energy Insights replaces legacy Home Assistant YAML statistics logic with a Python backend and, next, a dedicated dashboard card.
+Energy Insights combines Home Assistant energy statistics with a Python backend and a bundled dashboard card.
 
-## Versioning from next beta
+## Versioning
 
-The current `0.1.0-beta.5` release is the final legacy-version beta.
-
-Starting with the next beta, Energy Insights uses calendar-based PEP 440 versions:
-
-- first beta: `2026.10.0b1`
-- subsequent betas: `2026.10.0b2`, `2026.10.0b3`, …
-- stable release: `2026.10.0`
-
-Git tags use the same version prefixed with `v`, for example `v2026.10.0b1`.
+Calendar versions use `YYYY.MM.PATCHbN` for prereleases and `YYYY.MM.PATCH` for stable releases. Git tags add a leading `v`.
 
 ## Branch workflow
 
@@ -54,9 +46,19 @@ The Python integration currently provides:
 - 15-minute coordinator refresh
 - Swedish and English translations
 
+## Contract history in 2026.12.0b1
+
+During setup or **Reconfigure**, use **Add contract terms** to select electricity supply, grid, billing agreement or any combination. Leave the selection empty to keep the current setup. Existing installations require no migration. External cost sensors still supply the totals. Recording terms has no effect on current or historical costs.
+
+Each selected section requires only a local start date. Enter all known terms for that date. Blank values remain unknown, including VAT, fuse rating, demand charges and the billing mode. Enter `0` for an agreed zero amount. Amounts use SEK/month or SEK/kWh as labelled, with a decimal point or comma. For each fixed fee use either 0–100% or an agreed monthly amount. A measured energy share is independent of the fixed fees.
+
+To register a change, select only the affected sections and give each a new date. The form lists saved dates. The latest start date on or before the day in question applies, including that date. Before the first record the agreement is unknown. A new record stands on its own. Blank fields do not inherit earlier values. Duplicate dates within a section are rejected to protect history. Corrections to an existing date are outside b1.
+
+The final step saves all sections and source changes together in Home Assistant's config entry. Cancelling beforehand leaves the previous configuration intact. Include the Home Assistant configuration in backups. Removing the integration entry also removes its contract history.
+
 ## Runtime testing
 
-Develop on `dev`, validate with CI, then promote to `beta`. Install HACS prereleases for Home Assistant runtime testing; do not install `dev` directly.
+Develop on `dev`, validate with CI, then promote to `beta`. Use only HACS prereleases for Home Assistant runtime testing. See [the development handoff](docs/HANDOFF.md) for local tests and remaining checks.
 
 ## Reference configuration
 
@@ -88,6 +90,10 @@ Monthly history is integrated into the main Energy Insights card as the final co
 
 The standalone `custom:energy-insights-history-card` remains available for backwards compatibility, but new dashboards should use the main card only. The main card auto-discovers `select.energy_insights_period` and `sensor.energy_insights_statistik`, with fallback support for legacy entity IDs during migration.
 
+### Current-month forecast
+
+For the active month, the consumption hero shows a projected full-month usage based on the average of completed days. The current incomplete day is excluded from the average, so the estimate is not artificially depressed earlier in the day.
+
 ## Roadmap
 
 See [docs/ROADMAP.md](docs/ROADMAP.md) for the planned full electricity cost engine, contract and tariff history, tenant/submeter support, archive migration and release gates. Existing cost sensors remain supported during the transition.
@@ -95,8 +101,3 @@ See [docs/ROADMAP.md](docs/ROADMAP.md) for the planned full electricity cost eng
 ## License
 
 MIT
-
-
-### Current-month forecast
-
-For the active month, the consumption hero shows a projected full-month usage based on the average of completed days. The current incomplete day is excluded from the average, so the estimate is not artificially depressed earlier in the day.

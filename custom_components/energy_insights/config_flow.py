@@ -5,26 +5,80 @@ from __future__ import annotations
 from typing import Any, override
 
 import probatio
-
 from homeassistant.components.sensor import SensorDeviceClass
 from homeassistant.config_entries import ConfigFlow, ConfigFlowResult
 from homeassistant.const import Platform
 from homeassistant.helpers import selector
 
 from .const import (
+    CONF_CONTRACT_HISTORY,
     CONF_COST_GROSS_TOTAL,
     CONF_COST_NET_TOTAL,
     CONF_CURRENT_MONTH_COST_GROSS,
     CONF_CURRENT_MONTH_COST_NET,
     CONF_CURRENT_MONTH_ENERGY,
-    DEFAULT_HISTORY_START,
     CONF_ENERGY_TOTAL,
     CONF_HISTORY_START,
     CONF_POWER,
     CONF_PRICE_NET,
+    DEFAULT_HISTORY_START,
     DOMAIN,
     NAME,
 )
+from .contracts import (
+    ALLOCATIONS,
+    SCHEDULES,
+    BillingMode,
+    ContractHistory,
+    DuplicateEffectiveDate,
+    PriceModel,
+    VatBasis,
+    record_from_form,
+)
+
+_ADD_CONTRACTS = "add_contracts"
+
+
+def _choice(key: str, options, *, multiple: bool = False) -> selector.SelectSelector:
+    return selector.SelectSelector(
+        selector.SelectSelectorConfig(
+            options=list(options),
+            translation_key=key,
+            multiple=multiple,
+            mode=selector.SelectSelectorMode.DROPDOWN,
+        )
+    )
+
+
+def _contract_schema(name: str) -> probatio.Schema:
+    """Use text inputs for exact decimal amounts, including decimal commas."""
+    fields: dict[Any, Any] = {
+        probatio.Required("effective_from"): selector.DateSelector()
+    }
+    if name in ("retail", "grid"):
+        fields[probatio.Optional("provider")] = selector.TextSelector()
+        fields[probatio.Optional("vat_basis")] = _choice("vat_basis", VatBasis)
+        fields[probatio.Optional("monthly_fee_sek")] = selector.TextSelector()
+    if name == "retail":
+        fields[probatio.Optional("price_model")] = _choice("price_model", PriceModel)
+        fields[probatio.Optional("fixed_price_sek_kwh")] = selector.TextSelector()
+        fields[probatio.Optional("markup_sek_kwh")] = selector.TextSelector()
+        fields[probatio.Optional("price_entity")] = _sensor_selector()
+    elif name == "grid":
+        fields[probatio.Optional("fuse_ampere")] = selector.TextSelector()
+        fields[probatio.Optional("transfer_sek_kwh")] = selector.TextSelector()
+        fields[probatio.Optional("demand_charge_applies")] = _choice(
+            "demand_charge_applies", ("yes", "no")
+        )
+    else:
+        fields[probatio.Optional("mode")] = _choice("mode", BillingMode)
+        fields[probatio.Optional("measured_energy_share_percent")] = (
+            selector.TextSelector()
+        )
+        for key in ALLOCATIONS:
+            fields[probatio.Optional(f"{key}_percent")] = selector.TextSelector()
+            fields[probatio.Optional(f"{key}_monthly_sek")] = selector.TextSelector()
+    return probatio.Schema(fields)
 
 
 def _sensor_selector(
@@ -59,9 +113,7 @@ def _schema(hass) -> probatio.Schema:
             probatio.Required(CONF_ENERGY_TOTAL): _sensor_selector(
                 SensorDeviceClass.ENERGY
             ),
-            probatio.Required(CONF_POWER): _sensor_selector(
-                SensorDeviceClass.POWER
-            ),
+            probatio.Required(CONF_POWER): _sensor_selector(SensorDeviceClass.POWER),
             probatio.Optional(CONF_PRICE_NET): _price_selector(hass),
             probatio.Optional(CONF_COST_GROSS_TOTAL): _sensor_selector(),
             probatio.Optional(CONF_COST_NET_TOTAL): _sensor_selector(),
@@ -73,6 +125,9 @@ def _schema(hass) -> probatio.Schema:
             probatio.Required(
                 CONF_HISTORY_START, default=DEFAULT_HISTORY_START
             ): selector.DateSelector(),
+            probatio.Optional(_ADD_CONTRACTS): _choice(
+                _ADD_CONTRACTS, SCHEDULES, multiple=True
+            ),
         }
     )
 
@@ -81,6 +136,11 @@ class EnergyInsightsConfigFlow(ConfigFlow, domain=DOMAIN):
     """Handle a config flow for Energy Insights."""
 
     VERSION = 1
+
+    _original: dict[str, Any] | None = None
+    _sources: dict[str, Any]
+    _pending: list[str]
+    _history: ContractHistory
 
     @override
     async def async_step_user(
@@ -91,7 +151,7 @@ class EnergyInsightsConfigFlow(ConfigFlow, domain=DOMAIN):
             return self.async_abort(reason="single_instance_allowed")
 
         if user_input is not None:
-            return self.async_create_entry(title=NAME, data=user_input)
+            return self._start(user_input)
 
         return self.async_show_form(
             step_id="user",
@@ -105,10 +165,7 @@ class EnergyInsightsConfigFlow(ConfigFlow, domain=DOMAIN):
         entry = self._get_reconfigure_entry()
 
         if user_input is not None:
-            return self.async_update_reload_and_abort(
-                entry,
-                data_updates=user_input,
-            )
+            return self._start(user_input, dict(entry.data))
 
         return self.async_show_form(
             step_id="reconfigure",
@@ -117,3 +174,76 @@ class EnergyInsightsConfigFlow(ConfigFlow, domain=DOMAIN):
                 dict(entry.data),
             ),
         )
+
+    def _start(self, user_input, original=None) -> ConfigFlowResult:
+        """Stage edits locally. Only load contracts when explicitly requested."""
+        self._original = original
+        self._sources = dict(user_input)
+        selected = self._sources.pop(_ADD_CONTRACTS, [])
+        self._pending = [key for key in SCHEDULES if key in selected]
+        if self._pending:
+            try:
+                self._history = (
+                    ContractHistory.from_dict(original[CONF_CONTRACT_HISTORY])
+                    if original and CONF_CONTRACT_HISTORY in original
+                    else ContractHistory()
+                )
+            except ValueError:
+                return self.async_abort(reason="invalid_contract_history")
+        return self._next_step()
+
+    def _next_step(self) -> ConfigFlowResult:
+        """Commit all schedules together, or leave the entry untouched on cancel."""
+        if self._pending:
+            return self._contract_form()
+        if self._original is None:
+            if self._async_current_entries():
+                return self.async_abort(reason="single_instance_allowed")
+            return self.async_create_entry(title=NAME, data=self._sources)
+
+        entry = self._get_reconfigure_entry()
+        if entry.data != self._original:
+            return self.async_abort(reason="configuration_changed")
+        return self.async_update_reload_and_abort(entry, data_updates=self._sources)
+
+    def _contract_form(self, user_input=None, error=None) -> ConfigFlowResult:
+        name = self._pending[0]
+        history = getattr(self._history, name)
+        dates = sorted(row.effective_from.isoformat() for row in history)
+        return self.async_show_form(
+            step_id=name,
+            data_schema=self.add_suggested_values_to_schema(
+                _contract_schema(name), user_input
+            ),
+            description_placeholders={"dates": ", ".join(dates) or "—"},
+            errors={"base": error} if error else {},
+            last_step=len(self._pending) == 1,
+        )
+
+    def _add_record(self, user_input) -> ConfigFlowResult:
+        if user_input is None:
+            return self._contract_form()
+        name = self._pending[0]
+        try:
+            record = record_from_form(name, user_input)
+            self._history = self._history.append(record)
+        except DuplicateEffectiveDate:
+            return self._contract_form(user_input, "duplicate_date")
+        except ValueError:
+            return self._contract_form(user_input, f"invalid_{name}")
+        self._pending.pop(0)
+        if not self._pending:
+            self._sources[CONF_CONTRACT_HISTORY] = self._history.to_dict()
+        return self._next_step()
+
+    async def async_step_retail(self, user_input=None) -> ConfigFlowResult:
+        """Add a retail snapshot."""
+        return self._add_record(user_input)
+
+    async def async_step_grid(self, user_input=None) -> ConfigFlowResult:
+        """Add a grid snapshot."""
+        return self._add_record(user_input)
+
+    async def async_step_billing(self, user_input=None) -> ConfigFlowResult:
+        """Add a billing agreement."""
+        return self._add_record(user_input)

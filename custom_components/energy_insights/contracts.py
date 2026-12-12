@@ -1,9 +1,15 @@
 """Versioned electricity contract data, independent of Home Assistant."""
 
-from dataclasses import dataclass
+import re
+from dataclasses import asdict, dataclass, fields, replace
 from datetime import date
 from decimal import Decimal
 from enum import StrEnum
+from typing import Any
+
+
+class DuplicateEffectiveDate(ValueError):
+    """Two versions of one contract start on the same day."""
 
 
 class PriceModel(StrEnum):
@@ -62,7 +68,10 @@ class RetailContract:
         _number(self.fixed_price_sek_kwh, "fixed_price_sek_kwh")
         _number(self.markup_sek_kwh, "markup_sek_kwh", signed=True)
         _number(self.monthly_fee_sek, "monthly_fee_sek")
-        if self.fixed_price_sek_kwh is not None and self.price_model != PriceModel.FIXED:
+        if (
+            self.fixed_price_sek_kwh is not None
+            and self.price_model != PriceModel.FIXED
+        ):
             raise ValueError("Fixed price requires fixed price model")
 
 
@@ -88,7 +97,7 @@ class GridContract:
 @dataclass(frozen=True)
 class BillingAgreement:
     effective_from: date
-    mode: BillingMode
+    mode: BillingMode | None = None
     retail_fixed: FixedFeeAllocation = FixedFeeAllocation()
     grid_fixed: FixedFeeAllocation = FixedFeeAllocation()
     demand_fixed: FixedFeeAllocation = FixedFeeAllocation()
@@ -101,8 +110,10 @@ class BillingAgreement:
 def active_on(history, day: date):
     """Select the most recent effective record; reject ambiguous dates."""
     dates = [record.effective_from for record in history]
+    if any(type(day) is not date for day in dates):
+        raise ValueError("Expected local calendar dates")
     if len(dates) != len(set(dates)):
-        raise ValueError("Duplicate effective dates")
+        raise DuplicateEffectiveDate("Duplicate effective dates")
     return max(
         (record for record in history if record.effective_from <= day),
         key=lambda record: record.effective_from,
@@ -118,7 +129,150 @@ class ContractHistory:
     billing: tuple[BillingAgreement, ...] = ()
 
     def __post_init__(self):
-        if self.schema_version != 1:
+        if type(self.schema_version) is not int or self.schema_version != 1:
             raise ValueError("Unsupported contract schema version")
-        for history in (self.retail, self.grid, self.billing):
+        for name, model in SCHEDULES.items():
+            history = getattr(self, name)
+            if any(not isinstance(row, model) for row in history):
+                raise ValueError(f"Invalid record in {name}")
             active_on(history, date.max)
+
+    def append(self, record: RetailContract | GridContract | BillingAgreement):
+        """Add a snapshot without replacing any previous or future version."""
+        for name, model in SCHEDULES.items():
+            if isinstance(record, model):
+                return replace(self, **{name: (*getattr(self, name), record)})
+        raise ValueError("Unknown contract type")
+
+    def to_dict(self) -> dict[str, Any]:
+        """Serialize for config entry storage without floating point conversion."""
+
+        def encode(items):
+            result = {}
+            for key, value in items:
+                if isinstance(value, date):
+                    value = value.isoformat()
+                elif isinstance(value, Decimal):
+                    value = format(value, "f")
+                elif isinstance(value, StrEnum):
+                    value = value.value
+                result[key] = value
+            return result
+
+        return {
+            "schema_version": self.schema_version,
+            **{
+                name: [
+                    asdict(item, dict_factory=encode) for item in getattr(self, name)
+                ]
+                for name in SCHEDULES
+            },
+        }
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> "ContractHistory":
+        """Read a complete v1 payload. Never silently truncate unrecognized data."""
+        if not isinstance(data, dict) or set(data) != {"schema_version", *SCHEDULES}:
+            raise ValueError("Invalid contract history")
+        if any(not isinstance(data[name], list) for name in SCHEDULES):
+            raise ValueError("Expected schedule lists")
+        schedules = {
+            name: tuple(_parse_record(name, row) for row in data[name])
+            for name in SCHEDULES
+        }
+        return cls(schema_version=data["schema_version"], **schedules)
+
+
+SCHEDULES = {
+    "retail": RetailContract,
+    "grid": GridContract,
+    "billing": BillingAgreement,
+}
+ALLOCATIONS = ("retail_fixed", "grid_fixed", "demand_fixed")
+
+
+def _decimal(value: str | None) -> Decimal | None:
+    if value is None:
+        return None
+    if not isinstance(value, str) or not re.fullmatch(
+        r"[+-]?(?:[0-9]+(?:[.,][0-9]*)?|[.,][0-9]+)", value
+    ):
+        raise ValueError("Expected decimal text")
+    return Decimal(value.replace(",", "."))
+
+
+def _allocation(value: dict) -> FixedFeeAllocation:
+    if not isinstance(value, dict) or value.keys() - {"percent", "monthly_sek"}:
+        raise ValueError("Invalid fee allocation")
+    return FixedFeeAllocation(
+        percent=_decimal(value.get("percent")),
+        monthly_sek=_decimal(value.get("monthly_sek")),
+    )
+
+
+def _parse_record(name: str, data: dict[str, Any]):
+    """Decode a single snapshot, validating both the wire types and business rules."""
+    model = SCHEDULES[name]
+    if not isinstance(data, dict) or data.keys() - {
+        field.name for field in fields(model)
+    }:
+        raise ValueError("Invalid contract fields")
+    values = data.copy()
+    start = values.get("effective_from")
+    if not isinstance(start, str) or not re.fullmatch(
+        r"[0-9]{4}-[0-9]{2}-[0-9]{2}", start
+    ):
+        raise ValueError("Invalid effective date")
+    values["effective_from"] = date.fromisoformat(start)
+    for key in ("provider", "price_entity"):
+        if values.get(key) is not None and not isinstance(values[key], str):
+            raise ValueError("Expected text")
+    for key, enum in (
+        ("price_model", PriceModel),
+        ("vat_basis", VatBasis),
+        ("mode", BillingMode),
+    ):
+        if values.get(key) is not None:
+            values[key] = enum(values[key])
+    for key in (
+        "fixed_price_sek_kwh",
+        "markup_sek_kwh",
+        "monthly_fee_sek",
+        "transfer_sek_kwh",
+        "measured_energy_share_percent",
+    ):
+        if key in values:
+            values[key] = _decimal(values[key])
+    if name == "billing":
+        for key in ALLOCATIONS:
+            values[key] = _allocation(values.get(key, {}))
+    flag = values.get("demand_charge_applies")
+    if flag is not None and type(flag) is not bool:
+        raise ValueError("Expected a boolean")
+    return model(**values)
+
+
+def record_from_form(name: str, data: dict[str, str | None]):
+    """Normalize optional HA fields, keeping literal zero and explicit 'no'."""
+    if any(v is not None and not isinstance(v, str) for v in data.values()):
+        raise ValueError("Invalid form data")
+    values: dict[str, Any] = {
+        key: value.strip() for key, value in data.items() if value and value.strip()
+    }
+    if name == "grid":
+        if "fuse_ampere" in values:
+            if not values["fuse_ampere"].isdecimal():
+                raise ValueError("Invalid fuse rating")
+            values["fuse_ampere"] = int(values["fuse_ampere"])
+        if "demand_charge_applies" in values:
+            flag = values["demand_charge_applies"]
+            if flag not in ("yes", "no"):
+                raise ValueError("Invalid demand tariff")
+            values["demand_charge_applies"] = flag == "yes"
+    elif name == "billing":
+        for key in ALLOCATIONS:
+            values[key] = {
+                part: values.pop(f"{key}_{part}", None)
+                for part in ("percent", "monthly_sek")
+            }
+    return _parse_record(name, values)

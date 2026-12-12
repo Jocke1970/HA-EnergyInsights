@@ -6,8 +6,9 @@ from datetime import timedelta
 
 DOMAIN = "energy_insights"
 NAME = "Energy Insights"
-VERSION = "2026.10.1b4"
+VERSION = "2026.12.0b1"
 
+CONF_CONTRACT_HISTORY = "contract_history"
 CONF_ENERGY_TOTAL = "energy_total"
 CONF_POWER = "power"
 CONF_PRICE_NET = "price_net"

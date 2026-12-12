@@ -1,4 +1,16 @@
-const ENERGY_INSIGHTS_CARD_VERSION = "2026.10.1b4";
+const ENERGY_INSIGHTS_CARD_VERSION = "2026.12.0b1";
+
+// A dashboard may still use the old IDs after a registry migration, or vice versa.
+const ENERGY_INSIGHTS_ALIASES = {
+  "sensor.energy_insights_statistik": "sensor.statistik",
+  "sensor.statistik": "sensor.energy_insights_statistik",
+  "select.energy_insights_period": "select.period",
+  "select.period": "select.energy_insights_period",
+};
+
+function energyInsightsEntity(hass, entityId) {
+  return hass?.states?.[entityId] ?? hass?.states?.[ENERGY_INSIGHTS_ALIASES[entityId]];
+}
 
 class EnergyInsightsCard extends HTMLElement {
   constructor() {
@@ -62,15 +74,7 @@ class EnergyInsightsCard extends HTMLElement {
   }
 
   _entity(entityId) {
-    if (!entityId || !this._hass?.states) return undefined;
-    const direct = this._hass.states[entityId];
-    if (direct) return direct;
-
-    const fallback = {
-      "sensor.energy_insights_statistik": "sensor.statistik",
-      "select.energy_insights_period": "select.period",
-    }[entityId];
-    return fallback ? this._hass.states[fallback] : undefined;
+    return energyInsightsEntity(this._hass, entityId);
   }
 
   _stateSignature() {
@@ -372,7 +376,7 @@ class EnergyInsightsCard extends HTMLElement {
     }
 
     if (action !== "more-info") return;
-    const entityId = this._config?.statistics_entity;
+    const entityId = this._entity(this._config?.statistics_entity)?.entity_id;
     if (!entityId) return;
     this.dispatchEvent(new CustomEvent("hass-more-info", {
       bubbles: true,
@@ -383,9 +387,10 @@ class EnergyInsightsCard extends HTMLElement {
 
   _handleChange(event) {
     const select = event.target?.closest?.("select[data-action='period']");
-    if (!select || !this._hass || !this._config?.period_entity) return;
+    const entityId = this._entity(this._config?.period_entity)?.entity_id;
+    if (!select || !entityId) return;
     this._hass.callService("select", "select_option", {
-      entity_id: this._config.period_entity,
+      entity_id: entityId,
       option: select.value,
     });
   }
@@ -585,8 +590,7 @@ class EnergyInsightsHistoryCard extends HTMLElement {
 
   set hass(hass) {
     this._hass = hass;
-    const entity = hass?.states?.[this._config?.statistics_entity] ||
-      hass?.states?.["sensor.statistik"];
+    const entity = energyInsightsEntity(hass, this._config?.statistics_entity);
     const rows = entity?.attributes?.monthly_history || [];
     const next = [entity?.last_updated, JSON.stringify(rows)].join("|");
     if (next !== this._signature) {
@@ -733,8 +737,7 @@ class EnergyInsightsHistoryCard extends HTMLElement {
 
   _render() {
     if (!this.shadowRoot || !this._config) return;
-    const entity = this._hass?.states?.[this._config.statistics_entity] ||
-      this._hass?.states?.["sensor.statistik"];
+    const entity = energyInsightsEntity(this._hass, this._config.statistics_entity);
     const rows = Array.isArray(entity?.attributes?.monthly_history)
       ? entity.attributes.monthly_history
       : [];
