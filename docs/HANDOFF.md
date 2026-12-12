@@ -1,10 +1,41 @@
 # Development handoff — 2026-12-12
 
-Baseline `98831fb` is the published HACS prerelease [v2026.12.0b4](https://github.com/Jocke1970/HA-EnergyInsights/releases/tag/v2026.12.0b4). The maintainer installed and approved the restored two-column layout, monthly graphs without unnecessary scrolling and the price record start date. Freeze the UI. No b5 release or main promotion is approved.
+The current HACS prerelease is [v2026.12.0b5](https://github.com/Jocke1970/HA-EnergyInsights/releases/tag/v2026.12.0b5) at `077c33d`. The maintainer approved installation, CSV migration and archive persistence on the Raspberry Pi. **Keep the legacy files and original CSV. Leave the legacy automation off. Do not start b6.**
+
+## b5 runtime verification
+
+On 2026-12-12 the maintainer reported that HACS installation and HA Core Check passed in live Home Assistant. The legacy automation was disabled and stayed off after restart. The maintainer migrated the live CSV and enabled Python archiving. After restart, Python archiving remained enabled and the three months of history were unchanged.
+
+The original `/config/el_manadsarkiv.csv`, the destination `/config/energy_insights/el_manadsarkiv.csv` and both CSV backups were byte-identical. Each file was **756 bytes** with SHA-256 `8824c18114ad7627ce4ff506aed59b588a3d9e7675604f1cf1764f5ce4e17c1a`. This is the baseline before the first append.
+
+After restart, `sensor.energy_insights_statistik` reported the following `archive` attributes.
+
+```json
+{
+  "status": "active",
+  "enabled": true,
+  "migration": "verified",
+  "last_month": "2026-11",
+  "month_count": 3,
+  "pending_months": 0,
+  "historical_boundary_months": ["2026-09"],
+  "review_months": [],
+  "error": null,
+  "incomplete": {}
+}
+```
+
+The September boundary flag remains in the historical data. No months were pending, so this run did not exercise a new monthly write.
+
+### First live monthly close
+
+The first scheduled attempt to archive December 2026 can run **no earlier than 2027-01-01 at 01:00 HA local time**. At the first successful refresh, check for exactly one `2026-12` row, `last_month` of `2026-12`, `month_count` of 4 and matching `last_write` and `last_success` diagnostics. Compare the first 756 bytes of the destination with the original and reconcile the new row against the meters and legacy calculation without running the old writer. Verify that subsequent refreshes and a restart create no duplicates.
+
+A full external Home Assistant backup, the status of other external writers and Recorder load on the Pi remain unconfirmed. Keep the original and all legacy files through verification of the first close. Review dependencies before considering any retirement.
 
 ## b5 — CSV Migration & Legacy Cleanup
 
-Development version `2026.12.0b5` continues local archive groundwork `ee566ea`. See [the Swedish HA OS guide](ARCHIVE.md) for the read-only review of HA_Garaget/dev at `6ea0fc8`, exact paths, dependent entities, switch, rollback and retirement criteria. The supplied specification ended during section 8. All 66 b4 tests are retained. The b5 implementation follows the existing dev workflow.
+The b5 release builds on archive groundwork `ee566ea`. See [the Swedish HA OS guide](ARCHIVE.md) for the read-only review of HA_Garaget/dev at `6ea0fc8`, exact paths, dependent entities, switch, rollback and retirement criteria. The supplied specification ended during section 8. All 66 b4 tests are retained. The b5 implementation follows the existing dev workflow.
 
 - The original and staged append scripts share a 19-column header. Both can replace an existing row. The proposed shell migration can remove the source or leave a root backup. None of those scripts runs from the integration. Both repository CSV copies were parsed in memory with one historic next-month day warning each. No repository data is shipped or imported as live history.
 - `archive_services.py` registers separate admin migration, enable and disable actions. All external writers must stop first. HA checks the selected automation, the known package automation ID and the manual script. Check other processes manually. Directory locks only coordinate participating writers.
@@ -12,7 +43,11 @@ Development version `2026.12.0b5` continues local archive groundwork `ee566ea`. 
 - `archive.py` owns the opt-in flag, sources, fingerprint journal and outstanding utility conflicts in a separate atomic HA Store. Restart accepts only the previous or intended image. On a missing month the coordinator requests metadata and one bounded hourly query, with CSV and numerical processing in an executor. Once caught up, the daily integrity check requires no new statistics queries or writes.
 - `archive_month.py` calculates local days from adjacent hourly sums and checks physical meter endpoints. Where available, previous utility readings must agree at the exported precision. Confirmed mismatches remain on hold across restarts. Earlier gaps may be filled after newer rows. Readers must key by month.
 - The latest `archive.last_write` reports utility checks, price and peak provenance. Recorder hour records may miss intra-hour price peaks. Missing optional price records stay blank. The existing price cache can supply a full month of daily records. CE totals never substitute for legacy totals.
-- Monitor archive diagnostics, CPU, Recorder, disk, boot, next month and year rollover on the Pi. Confirm external snapshots have no remaining consumers before switching. Keep all required sources, CE, the existing cost fallback and the independent untracked energy package.
+- Monitor archive diagnostics, CPU, Recorder, disk, boot, next month and year rollover on the Pi. Check for remaining consumers of legacy snapshots before retirement. Keep all required sources, CE, the existing cost fallback and the independent untracked energy package.
+
+## b4 runtime observations
+
+The maintainer installed [v2026.12.0b4](https://github.com/Jocke1970/HA-EnergyInsights/releases/tag/v2026.12.0b4) at `98831fb` and approved the restored two-column layout, monthly graphs without unnecessary scrolling and the price record start date. Keep the UI frozen.
 
 ## b3 runtime observations
 
@@ -27,7 +62,7 @@ The maintainer visually reviewed matching frontend and backend version 2026.12.0
 
 At about 500 px the tiles and summaries stacked and four months required scrolling. December selection labelled annual price data as starting December 1, despite a low of −0.07 SEK/kWh on October 5 at 22:00, a configured September 1 start and 103 cache days. The b3 label used the selected consumption period. The price queries were already scoped to the current year and configured history. The b4 sensor reports actual observed price dates independently for both sources. See [price record dates](COST_ENGINE.md#price-record-dates).
 
-**Still open** — Reconcile actual invoices, test a real restart and investigate energy gaps and performance. The observed cutoffs alone cannot explain the entire energy difference.
+**Still open** — Reconcile actual invoices, verify CE persistence across a live restart and investigate energy gaps and performance. The observed cutoffs alone cannot explain the entire energy difference.
 
 ## b2 runtime observations
 
@@ -41,7 +76,7 @@ The maintainer tested matching b2 frontend and backend versions on Home Assistan
 | Instantaneous CPU after one hour / in year view | 3% / 11% |
 | Stable RAM use | approximately 2.1 of 4 GB |
 
-The 2.36 kWh annual difference and coverage gaps remain unexplained. CPU snapshots do not establish computation time or Recorder load. Live restart persistence and invoice reconciliation are still open.
+The 2.36 kWh annual difference and coverage gaps remain unexplained. CPU snapshots do not establish computation time or Recorder load. Live CE restart persistence and invoice reconciliation are still open.
 
 ## Backend
 
@@ -75,6 +110,6 @@ The b3 benchmark with a synthetic ten-year UTC archive (3,652 daily records) pro
 - Review the existing CI warning about older action versions targeting Node 20. The workflow runner currently uses Node 24 for them.
 
 - Use approved HACS prereleases for future regression checks. Verify loader caching, both languages, mobile and desktop themes, VAT switching, month and year selection, current-month forecasts, quarter-hour price records and standalone history. Test both migrated and old IDs. Canonical IDs are `sensor.energy_insights_statistik` and `select.energy_insights_period`.
-- On the Pi compare the same local period, meter, cutoffs, missing buckets and live overrides for both energy readings. Measure duration, Recorder queries and writes for month and year refreshes. Verify config and archived amounts after an actual restart and month rollover. Reconcile fees, VAT and allocations with real invoices. Keep peak-based tariffs for b6. Verify tax rates before extending automatic coverage beyond 2027.
+- On the Pi compare the same local period, meter, cutoffs, missing buckets and live overrides for both energy readings. Measure duration, Recorder queries and writes for month and year refreshes. Verify contract configuration and archived CE amounts after an actual restart and month rollover. Reconcile fees, VAT and allocations with real invoices. Keep peak-based tariffs for b6. Verify tax rates before extending automatic coverage beyond 2027.
 - The tenant meter includes a pool without separate measurement. Do not infer a pool deduction or property-wide demand charge. Providers, tariffs, fuse and allocations remain unknown until confirmed.
-- Live HA_Garaget migration remains unverified. Keep the live archive authoritative. See [ROADMAP.md](ROADMAP.md) for later milestones.
+- Keep the live archive authoritative. Follow the [first live monthly close](#first-live-monthly-close) checks. See [ROADMAP.md](ROADMAP.md) for later milestones.

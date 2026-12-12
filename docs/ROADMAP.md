@@ -1,6 +1,6 @@
 # Roadmap — full electricity cost engine
 
-2026-12-12 — HACS prerelease `2026.12.0b4` approved in HA. Development version `2026.12.0b5` keeps the b4 UI frozen. Live archive checks are pending.
+2026-12-12 — The maintainer approved HACS `2026.12.0b5` for installation, CSV migration and archive persistence on the Raspberry Pi. The first live monthly write is pending. The b4 UI remains frozen.
 
 ## Scope and principles
 
@@ -55,12 +55,18 @@
 - [x] Review HA_Garaget/dev at `6ea0fc8`, both archive scripts, the staged migration, templates, utility meters, period and untracked packages and exported dashboard dependencies. Verify both CSV headers and parse both Git samples in memory.
 - [x] Preserve legacy columns, historical bytes and missing price fields. Flag old day-boundary anomalies. Keep CE exports separate.
 - [x] Verify local calendar calculations, DST, rollover, power, price units, utility conflicts and interrupted Store recovery with automated tests.
-- [ ] Verify actual Nord Pool settings, live writer IDs, external consumers and one new row against the original method before retirement.
-- [ ] Use actual live CSV as source, not stale repository copy; stop writer during migration, back up, compare checksums and verify months; do not overwrite differing files.
-- [ ] Verify next archive write, then retire old package/script only after Python parity and dependency audit.
-- [ ] Verify year rollover, period selection, forecasts, persistence and Recorder load on the Pi.
+- [x] Install b5 via HACS and pass HA Core Check. Confirm the legacy automation stays off after restart.
+- [x] Migrate the live CSV. The original, destination and both CSV backups were byte-identical at 756 bytes each. See [b5 runtime verification](HANDOFF.md#b5-runtime-verification) for the shared SHA-256 and diagnostics.
+- [x] Confirm Python archiving remains active after restart with unchanged history, three months through November 2026, zero pending months and no errors. The September boundary flag remains.
+- [ ] Confirm a full external HA backup, check for other external writers and measure Recorder load on the Pi.
+- [ ] Verify the [first live monthly close](HANDOFF.md#first-live-monthly-close) for December on 2027-01-01, no earlier than 01:00 HA local time. Confirm one new row, unchanged historical bytes and no duplicates after restart.
+- [ ] Verify actual Nord Pool settings, live writer IDs, external consumers, year rollover, period selection and forecasts. Compare the new row with the original method.
+- [ ] Keep all legacy files and the original CSV. Leave the legacy automation off. Defer retirement until the monthly close, Python parity and dependency audit have been verified.
 
 ### b6 — advanced tariffs and release hardening
+
+**Implementation is on hold.**
+
 - [ ] Modular optional demand-charge engine (peak count, time windows, seasons, exclusions, interval duration).
 - [ ] Tenant meter cannot establish property-wide demand charge; use explicit agreed allocation or external invoice/input, otherwise unknown.
 - [ ] Time-dependent transfer tariffs and provider presets only with verified tariff documents; manual overrides.
