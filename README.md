@@ -54,15 +54,9 @@ The Python integration currently provides:
 - 15-minute coordinator refresh
 - Swedish and English translations
 
-## Dev runtime testing
+## Runtime testing
 
-From a Home Assistant terminal:
-
-```sh
-curl -fsSL https://raw.githubusercontent.com/Jocke1970/HA-EnergyInsights/dev/scripts/install_dev.sh | sh
-```
-
-The dev installer is only for development testing. HACS beta builds are installed from the `beta` prerelease channel.
+Develop on `dev`, validate with CI, then promote to `beta`. Install HACS prereleases for Home Assistant runtime testing; do not install `dev` directly.
 
 ## Reference configuration
 
@@ -94,9 +88,9 @@ Monthly history is integrated into the main Energy Insights card as the final co
 
 The standalone `custom:energy-insights-history-card` remains available for backwards compatibility, but new dashboards should use the main card only. The main card auto-discovers `select.energy_insights_period` and `sensor.energy_insights_statistik`, with fallback support for legacy entity IDs during migration.
 
-## Next milestone
+## Roadmap
 
-Runtime-test the bundled card in Home Assistant, then retire the legacy Lovelace/YAML period-statistics UI.
+See [docs/ROADMAP.md](docs/ROADMAP.md) for the planned full electricity cost engine, contract and tariff history, tenant/submeter support, archive migration and release gates. Existing cost sensors remain supported during the transition.
 
 ## License
 
