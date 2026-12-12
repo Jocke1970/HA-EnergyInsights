@@ -1,6 +1,21 @@
 # Development handoff — 2026-12-12
 
-Development target `2026.12.0b3` on `dev`. Baseline `5dad570` is the published HACS prerelease `v2026.12.0b2`. No approval to promote b3 or change main.
+Development target `2026.12.0b4` on `dev`. Baseline `f5322d3` is the published HACS prerelease `v2026.12.0b3`. No approval to promote b4 or change main.
+
+## b3 runtime observations
+
+The maintainer visually reviewed matching frontend and backend version 2026.12.0b3 in live HA. External cost fallback worked and unknown CE amounts showed dashes. Month and year selection worked. The monthly forecast was approximately 286 kWh at 9.21 kWh/day and was hidden in the year view. Recorder reported OK. Key figures, price records and monthly history appeared. Contracts and data quality separated the cutoffs correctly.
+
+| Observed measurement | Value |
+|---|---|
+| Consumption tile / period end | 111.03 kWh / 16:11 |
+| CE measured energy / cutoff | 110.73 kWh / 16:05 |
+| Energy coverage / cost coverage | 99.94% / 0% |
+| CE status | `incomplete` |
+
+At about 500 px the tiles and summaries stacked and four months required scrolling. December selection labelled annual price data as starting December 1, despite a low of −0.07 SEK/kWh on October 5 at 22:00, a configured September 1 start and 103 cache days. The b3 label used the selected consumption period. The price queries were already scoped to the current year and configured history. The b4 sensor reports actual observed price dates independently for both sources. See [price record dates](COST_ENGINE.md#price-record-dates).
+
+**Still open** — Verify the b4 layout and dates in live HA, reconcile actual invoices, test a real restart and investigate energy gaps and performance. The observed cutoffs alone cannot explain the entire energy difference.
 
 ## b2 runtime observations
 
@@ -37,13 +52,17 @@ node --check custom_components/energy_insights/frontend/energy-insights-card.js
 node --test tests/test_card.mjs
 ```
 
-Local checks passed for 29 model and calculation tests, 20 HA tests and 10 card tests, plus compilation, JSON, JavaScript syntax and version synchronization. HA tests use real config entry storage in a temporary directory, with platform setup and scheduled reload mocked. Recorder statistics, prices and meter readings are synthetic. Reload tests use fresh Store instances. Card tests use simulated entity states and events.
+Local checks passed for 29 model and calculation tests, 23 HA tests and 14 card tests, plus compilation, JSON, JavaScript syntax and version synchronization. HA tests use real config entry storage in a temporary directory, with platform setup and scheduled reload mocked. Recorder statistics, prices and meter readings are synthetic. Reload tests use fresh Store instances. Card tests use simulated entity states and events.
 
-A synthetic ten-year UTC archive (3,652 daily records) produced 120 months. The isolated aggregation took 18.1 ms median over 11 uncached runs on the cloud executor with Python 3.13, excluding disk reads, Recorder and interval matching. After a temporary Store reload the automated test reused the same result for 20 reads without statistics queries or writes. Headless Chromium smoke checks covered 300–880 px containers, light and dark styling and simulated HA states. The mock used placeholder icons.
+The separate browser job runs `python tests/browser/check_layout.py <screenshot-directory>` with Playwright and local Chrome or Chromium. It exercises 300, 360, 400, 450, 480, 500, 520, 600 and 880 px in light and dark themes for all four modes. It checks sizing, four visible months from 480 px, 18-month scrolling, independent offsets after a sensor refresh, keyboard interaction and open sections. The CI artifact `card-screenshots` contains 500 px examples from synthetic states and mock icons. This dependency is for tests only.
+
+The b3 benchmark with a synthetic ten-year UTC archive (3,652 daily records) produced 120 months. The isolated aggregation took 18.1 ms median over 11 uncached runs on the cloud executor with Python 3.13, excluding disk reads, Recorder and interval matching. After a temporary Store reload the automated test reused the same result for 20 reads without statistics queries or writes. Headless Chromium smoke checks covered 300–880 px containers, light and dark styling and simulated HA states. The mock used placeholder icons.
 
 ## Remaining checks and scope
 
-- After approval, use a HACS prerelease for live b3 checks. Verify loader caching, both languages, mobile and desktop themes, VAT switching, month and year selection, current-month forecasts, quarter-hour price records and standalone history. Test both migrated and old IDs. Canonical IDs are `sensor.energy_insights_statistik` and `select.energy_insights_period`.
-- On the Pi compare the same local period, meter, cutoffs, missing buckets and live overrides for both energy readings. Measure duration, Recorder queries and writes for month and year refreshes. Verify config and archived amounts after an actual restart and month rollover. Reconcile fees, VAT and allocations with real invoices. Keep peak-based tariffs for b5. Verify tax rates before extending automatic coverage beyond 2027.
+- Review the existing CI warning about older action versions targeting Node 20. The workflow runner currently uses Node 24 for them.
+
+- After approval, use a HACS prerelease for live b4 checks. Verify loader caching, both languages, mobile and desktop themes, VAT switching, month and year selection, current-month forecasts, quarter-hour price records and standalone history. Test both migrated and old IDs. Canonical IDs are `sensor.energy_insights_statistik` and `select.energy_insights_period`.
+- On the Pi compare the same local period, meter, cutoffs, missing buckets and live overrides for both energy readings. Measure duration, Recorder queries and writes for month and year refreshes. Verify config and archived amounts after an actual restart and month rollover. Reconcile fees, VAT and allocations with real invoices. Keep peak-based tariffs for b6. Verify tax rates before extending automatic coverage beyond 2027.
 - The tenant meter includes a pool without separate measurement. Do not infer a pool deduction or property-wide demand charge. Providers, tariffs, fuse and allocations remain unknown until confirmed.
-- The live HA_Garaget CSV migration is unverified. Keep the live archive authoritative. See [ROADMAP.md](ROADMAP.md) for later milestones.
+- The live HA_Garaget CSV migration is deferred to b5 and remains unverified. Keep the live archive authoritative. See [ROADMAP.md](ROADMAP.md) for later milestones.

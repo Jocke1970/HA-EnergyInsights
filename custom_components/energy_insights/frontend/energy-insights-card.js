@@ -1,4 +1,4 @@
-const ENERGY_INSIGHTS_CARD_VERSION = "2026.12.0b3";
+const ENERGY_INSIGHTS_CARD_VERSION = "2026.12.0b4";
 
 // A dashboard may still use the old IDs after a registry migration, or vice versa.
 const ENERGY_INSIGHTS_ALIASES = {
@@ -126,12 +126,12 @@ class EnergyInsightsElement extends HTMLElement {
     return Number.isFinite(number) ? number : NaN;
   }
 
-  _formatNumber(value, decimals = 2) {
+  _formatNumber(value, decimals = 2, minimum = 0) {
     const number = this._number(value);
     if (!Number.isFinite(number)) return "–";
     this._formats ??= {};
-    const key = this._locale + decimals;
-    this._formats[key] ??= new Intl.NumberFormat(this._locale, { maximumFractionDigits: decimals });
+    const key = this._locale + decimals + "/" + minimum;
+    this._formats[key] ??= new Intl.NumberFormat(this._locale, { minimumFractionDigits: minimum, maximumFractionDigits: decimals });
     return this._formats[key].format(number);
   }
 
@@ -245,7 +245,7 @@ class EnergyInsightsCard extends EnergyInsightsElement {
     const date = this._date(value);
     if (!date) return value ? String(value) : "–";
     return (
-      date.toLocaleDateString(this._locale, { day: "2-digit", month: "2-digit" }) +
+      date.toLocaleDateString(this._locale, { year: "numeric", day: "2-digit", month: "2-digit" }) +
       " " +
       date.toLocaleTimeString(this._locale, { hour: "2-digit", minute: "2-digit" })
     );
@@ -285,16 +285,6 @@ class EnergyInsightsCard extends EnergyInsightsElement {
     const endText = last.toLocaleDateString(this._locale, { timeZone: options.timeZone }) === today
       ? this._t("idag", "today") : last.toLocaleDateString(this._locale, options);
     return start.toLocaleDateString(this._locale, options) + " – " + endText;
-  }
-
-  _historyStart(attrs) {
-    const date = this._date(attrs?.period_start);
-    if (!date) return "";
-    return date.toLocaleDateString(this._locale, {
-      day: "2-digit",
-      month: "2-digit",
-      year: "numeric",
-    });
   }
 
   _priceBasis(attrs) {
@@ -407,7 +397,8 @@ class EnergyInsightsCard extends EnergyInsightsElement {
         status, t("Specifikation saknas.", "Breakdown unavailable."));
     }
     const items = amount.items || {};
-    const line = (label, value, style) => this._row(label, this._unit(value), style);
+    const line = (label, value, style) => this._row(label,
+      this._valid(value) ? this._formatNumber(value, 2, 2) + " kr" : "–", style);
     const fixed = t("Fast avgift", "Fixed fee");
     const subtotal = t("Delsumma", "Subtotal");
     const toggle = (id, label) => '<button type="button" data-action="vat" data-basis="' +
@@ -437,13 +428,39 @@ class EnergyInsightsCard extends EnergyInsightsElement {
     return this._accordion("costs", "Cost Engine", t("Kostnadsspecifikation", "Cost breakdown"), status, body);
   }
 
+  _qualityList(label, entries) {
+    if (!entries.length) return "";
+    return '<div class="quality-list"><b>' + this._escape(label) + '</b><ul>' +
+      entries.map(([group, value]) => '<li><span>' + this._escape(group) + '</span><span>' +
+        this._escape(value) + '</span></li>').join("") + '</ul></div>';
+  }
+
+  _missing(codes) {
+    if (!Array.isArray(codes)) return "";
+    const groups = new Map([
+      ["retail", this._label("retail")], ["grid", this._label("grid")],
+      ["billing", this._t("Debiteringsavtal", "Billing agreement")], ["tax", this._label("tax")],
+      ["other", this._t("Övrigt", "Other")],
+    ]);
+    const result = [];
+    for (const [group, label] of groups) {
+      const values = codes.filter(code => {
+        const prefix = String(code).split(/[._]/)[0];
+        const key = prefix === "monthly" ? "retail" : prefix === "demand" ? "grid" : prefix;
+        return group === (groups.has(key) ? key : "other");
+      }).map(code => this._label(code));
+      if (values.length) result.push([label, [...new Set(values)].join(" · ")]);
+    }
+    return this._qualityList(this._t("Saknade avtalsuppgifter", "Missing terms"), result);
+  }
+
   _tariff(version) {
     const [key, value, year, rate] = String(version).split(":");
     if (key === "tax_rate") {
-      return this._label("tax") + " " + year + " · " + this._label(value) +
-        " · " + this._unit(rate, "kr/kWh", 4) + this._t(" exkl. moms", " excl. VAT");
+      return [this._label("tax") + " " + year, this._label(value) +
+        " · " + this._unit(rate, "kr/kWh", 4) + this._t(" exkl. moms", " excl. VAT")];
     }
-    return this._label(key) + " · " + value;
+    return [this._label(key), value || "–"];
   }
 
   _quality(attrs, ce, usable, energy) {
@@ -456,8 +473,8 @@ class EnergyInsightsCard extends EnergyInsightsElement {
     const a = attrs.agreement || {};
     const optional = (label, value) => value != null && value !== "" && value !== "–"
       ? this._row(label, value) : "";
-    const list = (label, codes, format = code => this._label(code), separator = " · ") =>
-      Array.isArray(codes) ? optional(label, [...new Set(codes.map(format))].join(separator)) : "";
+    const list = (label, codes) =>
+      Array.isArray(codes) ? optional(label, [...new Set(codes.map(code => this._label(code)))].join(" · ")) : "";
     const stamp = value => {
       const date = this._date(value);
       return date?.toLocaleString(this._locale, { timeZone: this._hass.config?.time_zone,
@@ -482,11 +499,12 @@ class EnergyInsightsCard extends EnergyInsightsElement {
         this._row(t("Energitäckning", "Energy coverage"), this._unit(ce.energy_coverage_percent, "%")) +
         this._row(t("Kostnadstäckning", "Cost coverage"), this._unit(ce.coverage_percent, "%")) +
         list(this._label("monthly"), ce.monthly_rate_status) +
-        list(t("Saknade avtalsuppgifter", "Missing terms"), ce.missing) +
+        this._missing(ce.missing) +
         list(t("Datagap", "Data gaps"), ce.issues) +
         (ce.history_error ? this._row(t("Historik", "History"), this._label("cost_history_unavailable")) : "") +
         list(t("Uppskattningsorsaker", "Reasons for estimate"), ce.estimates) +
-        list(t("Tariffversioner", "Tariff versions"), ce.tariff_versions, v => this._tariff(v), "\n") : "");
+        this._qualityList(t("Tariffversioner", "Tariff versions"),
+          Array.isArray(ce.tariff_versions) ? ce.tariff_versions.map(v => this._tariff(v)) : []) : "");
     return this._accordion("quality", eyebrow, title, summary, body);
   }
 
@@ -511,13 +529,13 @@ class EnergyInsightsCard extends EnergyInsightsElement {
   _priceAccordion(attrs) {
     if (this._config?.show_price_records === false) return "";
 
-    const start = this._historyStart(attrs);
+    const start = attrs.price_history_start;
+    const days = attrs.price_record_days;
+    const historyText = start ? this._t("Prisdata från ", "Prices from ") + this._formatDate(start, true) +
+      (this._valid(days) ? " · " + this._formatNumber(days, 0) +
+        (days === 1 ? this._t(" dag", " day") : this._t(" dagar", " days")) : "") : "";
     const isQuarter = attrs.price_records_source === "nordpool_quarter_hour";
     const sourceText = isQuarter ? "15 min" : "Recorder";
-    const historyText = isQuarter
-      ? this._formatNumber(attrs.price_record_days, 0) + this._t(" dagar historik", " days of history")
-      : this._formatNumber(attrs.price_hour_rows, 0) + this._t(" timmar historik", " hours of history");
-
     const badges =
       '<span class="accordion-badges">' +
         '<span class="mini-badge">' + this._escape(sourceText) + '</span>' +
@@ -529,7 +547,6 @@ class EnergyInsightsCard extends EnergyInsightsElement {
         '<div class="price-period">' +
           '<div class="price-period-head">' +
             '<strong>' + this._t("Denna månad", "This month") + '</strong>' +
-            '<span>' + this._escape(historyText) + '</span>' +
           '</div>' +
           '<div class="record-grid">' +
             this._record("low", attrs.price_low_month_sek_kwh, attrs.price_low_month_time) +
@@ -539,7 +556,7 @@ class EnergyInsightsCard extends EnergyInsightsElement {
         '<div class="price-period">' +
           '<div class="price-period-head">' +
             '<strong>' + this._t("Detta år", "This year") + '</strong>' +
-            (start ? '<span>' + this._t("Från ", "From ") + this._escape(start) + '</span>' : "") +
+            (start ? '<span>' + this._escape(historyText) + '</span>' : "") +
           '</div>' +
           '<div class="record-grid">' +
             this._record("low", attrs.price_low_year_sek_kwh, attrs.price_low_year_time) +
@@ -674,6 +691,7 @@ class EnergyInsightsCard extends EnergyInsightsElement {
     const grossAvg = this._formatNumber(attrs.average_price_gross_sek_kwh, 3);
     const netAvg = this._formatNumber(attrs.average_price_net_sek_kwh, 3);
 
+    const scroll = this.shadowRoot.querySelector?.("energy-insights-history-card")?.scrollPositions;
     this.shadowRoot.innerHTML =
       this._styles() +
       '<ha-card class="energy-card">' +
@@ -769,6 +787,7 @@ class EnergyInsightsCard extends EnergyInsightsElement {
           embedded: true,
         });
         historyCard.hass = this._hass;
+        if (scroll) historyCard.scrollPositions = scroll;
       }
     }
   }
@@ -786,7 +805,7 @@ class EnergyInsightsCard extends EnergyInsightsElement {
       '.toolbar{display:flex;align-items:center;justify-content:space-between;gap:14px;margin-bottom:14px;padding:11px 12px;border:1px solid color-mix(in srgb,var(--divider-color) 80%,transparent);border-radius:16px;background:color-mix(in srgb,var(--primary-text-color) 2.4%,transparent)}.toolbar-copy{display:flex;align-items:center;gap:10px;min-width:0}.toolbar-copy>ha-icon{color:var(--ei-accent);--mdc-icon-size:20px}.toolbar-copy div{display:grid;gap:1px}.toolbar-copy span{font-size:10px;color:var(--secondary-text-color);text-transform:uppercase;letter-spacing:.07em;font-weight:700}.toolbar-copy strong{font-size:13px;font-weight:700;white-space:nowrap}' +
       '.select-wrap{position:relative;min-width:148px;max-width:210px;flex:0 1 210px}.select-wrap select{width:100%;appearance:none;-webkit-appearance:none;padding:9px 34px 9px 12px;border:0;border-radius:11px;outline:none;background:var(--card-background-color);color:var(--primary-text-color);font-weight:720;cursor:pointer;box-shadow:0 1px 0 color-mix(in srgb,var(--primary-text-color) 5%,transparent)}.select-wrap ha-icon{position:absolute;right:9px;top:50%;transform:translateY(-50%);pointer-events:none;--mdc-icon-size:18px;color:var(--secondary-text-color)}' +
 
-      '.overview{display:grid;grid-template-columns:minmax(0,.82fr) minmax(0,1.18fr);gap:12px;margin-bottom:16px}.energy-hero,.cost-panel{border-radius:20px;border:1px solid color-mix(in srgb,var(--divider-color) 82%,transparent)}.energy-hero{display:flex;flex-direction:column;align-items:flex-start;justify-content:space-between;min-height:156px;padding:17px;text-align:left;border-color:color-mix(in srgb,var(--ei-accent) 22%,var(--divider-color));background:linear-gradient(150deg,color-mix(in srgb,var(--ei-accent) 14%,var(--card-background-color)),color-mix(in srgb,var(--ei-accent) 3%,var(--card-background-color)));color:var(--primary-text-color);cursor:pointer;transition:transform .16s ease,border-color .16s ease}.energy-hero:hover{border-color:color-mix(in srgb,var(--ei-accent) 52%,var(--divider-color))}.energy-hero:active{transform:scale(.993)}.hero-top{display:flex;align-items:center;gap:8px;color:var(--secondary-text-color);font-size:12px;font-weight:700}.hero-icon{width:30px;height:30px;display:grid;place-items:center;border-radius:10px;background:color-mix(in srgb,var(--ei-accent) 15%,transparent);color:var(--ei-accent)}.hero-icon ha-icon{--mdc-icon-size:19px}.hero-number{display:flex;align-items:baseline;gap:6px;margin:8px 0 2px;font-size:31px;line-height:1;font-weight:800;letter-spacing:-.035em}.hero-number small{font-size:14px;font-weight:700;color:var(--secondary-text-color);letter-spacing:0}.hero-bottom{display:grid;gap:7px;width:100%}.hero-meta{font-size:11px;color:var(--secondary-text-color)}.hero-forecast{display:inline-flex;align-items:center;gap:5px;width:max-content;padding:5px 7px;border-radius:999px;background:color-mix(in srgb,var(--ei-accent) 9%,transparent);color:var(--secondary-text-color);font-size:9px;font-weight:650}.hero-forecast ha-icon{--mdc-icon-size:13px;color:var(--ei-accent)}.hero-forecast strong{color:var(--primary-text-color);font-weight:800}' +
+      '.overview{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,3fr);gap:12px;margin-bottom:16px}.energy-hero,.cost-panel{border-radius:20px;border:1px solid color-mix(in srgb,var(--divider-color) 82%,transparent)}.energy-hero{display:flex;flex-direction:column;align-items:flex-start;justify-content:space-between;min-height:156px;padding:17px;text-align:left;border-color:color-mix(in srgb,var(--ei-accent) 22%,var(--divider-color));background:linear-gradient(150deg,color-mix(in srgb,var(--ei-accent) 14%,var(--card-background-color)),color-mix(in srgb,var(--ei-accent) 3%,var(--card-background-color)));color:var(--primary-text-color);cursor:pointer;transition:transform .16s ease,border-color .16s ease}.energy-hero:hover{border-color:color-mix(in srgb,var(--ei-accent) 52%,var(--divider-color))}.energy-hero:active{transform:scale(.993)}.hero-top{display:flex;align-items:center;gap:8px;color:var(--secondary-text-color);font-size:12px;font-weight:700}.hero-icon{width:30px;height:30px;display:grid;place-items:center;border-radius:10px;background:color-mix(in srgb,var(--ei-accent) 15%,transparent);color:var(--ei-accent)}.hero-icon ha-icon{--mdc-icon-size:19px}.hero-number{display:flex;align-items:baseline;gap:6px;margin:8px 0 2px;font-size:31px;line-height:1;font-weight:800;letter-spacing:-.035em}.hero-number small{font-size:14px;font-weight:700;color:var(--secondary-text-color);letter-spacing:0}.hero-bottom{display:grid;gap:7px;width:100%}.hero-meta{font-size:11px;color:var(--secondary-text-color)}.hero-forecast{display:inline-flex;align-items:center;gap:5px;width:max-content;padding:5px 7px;border-radius:999px;background:color-mix(in srgb,var(--ei-accent) 9%,transparent);color:var(--secondary-text-color);font-size:9px;font-weight:650}.hero-forecast ha-icon{--mdc-icon-size:13px;color:var(--ei-accent)}.hero-forecast strong{color:var(--primary-text-color);font-weight:800}' +
 
       '.cost-panel{padding:14px;background:color-mix(in srgb,var(--primary-text-color) 2.2%,transparent)}.cost-head{display:flex;align-items:baseline;justify-content:space-between;gap:8px;margin:0 2px 5px}.cost-head>span{font-size:12px;font-weight:760}.cost-head small{color:var(--secondary-text-color);font-size:10px}.cost-grid{display:grid;grid-template-columns:1fr;gap:0}.cost-item{display:flex;align-items:center;gap:10px;min-width:0;padding:11px 4px;border:0;border-radius:0;background:transparent;color:var(--primary-text-color);text-align:left;cursor:pointer;transition:transform .16s ease,background .16s ease}.cost-item+ .cost-item{border-top:1px solid color-mix(in srgb,var(--divider-color) 72%,transparent)}.cost-item:hover{background:color-mix(in srgb,var(--primary-text-color) 2.8%,transparent)}.cost-item:active{transform:scale(.995)}.cost-icon{width:32px;height:32px;display:grid;place-items:center;flex:0 0 32px;border-radius:10px;background:color-mix(in srgb,var(--ei-accent) 11%,transparent);color:var(--ei-accent)}.cost-item.net .cost-icon{background:color-mix(in srgb,var(--ei-success) 11%,transparent);color:var(--ei-success)}.cost-icon ha-icon{--mdc-icon-size:18px}.cost-copy{display:grid;grid-template-columns:minmax(0,1fr) auto;grid-template-areas:"label avg" "value avg";align-items:center;column-gap:12px;row-gap:2px;min-width:0;width:100%}.cost-copy>span{grid-area:label;font-size:10px;color:color-mix(in srgb,var(--primary-text-color) 82%,transparent);font-weight:700}.cost-copy strong{grid-area:value;font-size:18px;line-height:1.05;white-space:nowrap;letter-spacing:-.02em}.cost-copy strong small{font-size:11px;font-weight:700}.cost-copy em{grid-area:avg;align-self:center;font-style:normal;font-size:10px;font-weight:650;color:var(--secondary-text-color);white-space:nowrap;text-align:right}' +
 
@@ -797,9 +816,6 @@ class EnergyInsightsCard extends EnergyInsightsElement {
 
       '.footer{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-top:16px;padding-top:12px;border-top:1px solid color-mix(in srgb,var(--divider-color) 80%,transparent);color:var(--primary-text-color);font-size:9px;font-weight:650;opacity:1}.footer-source{display:inline-flex;align-items:center;gap:4px;color:var(--primary-text-color)}.footer-source ha-icon{--mdc-icon-size:12px;color:var(--ei-accent)}.footer>span:not(.version){color:color-mix(in srgb,var(--primary-text-color) 78%,transparent)}.footer .version{margin-left:auto;padding:4px 7px;border-radius:999px;background:color-mix(in srgb,var(--ei-danger) 10%,transparent);color:var(--ei-danger);font-weight:800;letter-spacing:.01em}.loading,.error{min-height:90px;display:flex;align-items:center;gap:12px;padding:18px}.error ha-icon{color:var(--ei-danger)}.error div{display:grid;gap:3px}.error span{color:var(--secondary-text-color);font-size:12px}' +
 
-      '@container(max-width:680px){.energy-card{padding:17px}.header{margin-bottom:15px}.header h2{font-size:21px}.brand-icon{width:42px;height:42px;flex-basis:42px}.toolbar{padding:10px 11px}.overview{grid-template-columns:1fr}.energy-hero{min-height:126px}.hero-number{font-size:30px}.cost-panel{padding:12px}.accordion-head{padding:13px 2px}.accordion-body{padding-bottom:14px}}' +
-      '@container(max-width:430px){.energy-card{padding:15px;border-radius:20px}.header{gap:9px}.brand{gap:9px}.brand-icon{width:40px;height:40px;flex-basis:40px;border-radius:13px}.header h2{font-size:20px}.status{padding:7px 8px}.toolbar{align-items:stretch;flex-direction:column;gap:8px}.toolbar-copy{padding:0 2px}.select-wrap{max-width:none;min-width:0;flex:auto}.overview{gap:9px}.energy-hero{min-height:118px;padding:14px}.hero-number{font-size:29px}.cost-item{padding:10px 3px;gap:8px}.cost-icon{width:29px;height:29px;flex-basis:29px}.cost-copy{column-gap:8px}.cost-copy strong{font-size:17px}.cost-copy em{font-size:9px}.stats-grid{gap:7px}.stat{min-height:72px;padding:10px;gap:8px}.stat-icon{width:31px;height:31px;flex-basis:31px}.stat-value{font-size:16px}.accordion-head{grid-template-columns:minmax(0,1fr) auto;grid-template-areas:"title chevron" "summary badges";row-gap:6px}.accordion-summary{white-space:normal}.accordion-badges{justify-content:flex-start}.record-grid{gap:7px}.record{padding:10px 9px;gap:7px}.record-icon{width:29px;height:29px;flex-basis:29px}.record-copy strong{font-size:14px}.footer{gap:6px 9px}.footer .version{width:100%;margin-left:0}}' +
-      '@container(max-width:350px){.stats-grid,.record-grid{grid-template-columns:1fr}.cost-copy{grid-template-columns:1fr;grid-template-areas:"label" "value" "avg"}.cost-copy em{text-align:left}.accordion-head{grid-template-columns:minmax(0,1fr) auto;grid-template-areas:"title chevron" "summary summary" "badges badges"}.accordion-badges{justify-content:flex-start}}' +
       `
 ha-card{display:block}
 .ce-total{color:inherit;text-align:left;display:flex;flex-direction:column;justify-content:center;gap:8px;cursor:pointer}
@@ -827,23 +843,101 @@ ha-card{display:block}
 .detail.subtotal span,.detail.total span{color:inherit;font-weight:700}
 .detail.total{font-size:16px;margin-top:8px}
 .accordion-summary{font-size:11px}
-.accordion-title,.stat-copy,.record-copy{overflow-wrap:anywhere}
-@container(max-width:600px){
-  .groups{grid-template-columns:1fr}
-  .accordion-head{grid-template-columns:minmax(0,1fr) auto;grid-template-areas:"title chevron" "summary summary";gap:5px}
-  .accordion-head:has(.accordion-badges){grid-template-areas:"title chevron" "summary summary" "badges badges"}
-  .accordion-badges{justify-content:flex-start;flex-wrap:wrap}
-  .accordion-summary{white-space:normal}
-  .stat,.record{flex-direction:column;align-items:flex-start;gap:5px}
-  .record-copy strong{white-space:normal}
+.price-period-head span,.record-time{font-size:10px}
+.footer .version{color:color-mix(in srgb,var(--ei-danger) 62%,var(--primary-text-color))}
+.detail strong,.cost-copy,.hero-number{font-variant-numeric:tabular-nums}
+.detail strong{min-width:0}
+.group .detail{gap:6px;align-items:baseline}
+.group .detail span{flex-shrink:1;max-width:none}
+.group .detail strong{flex-shrink:0;max-width:60%}
+.group .subtotal{padding-bottom:0}
+.quality-list{margin-top:8px;padding:10px 12px;border-radius:12px;background:color-mix(in srgb,var(--primary-text-color) 4%,transparent);font-size:12px}
+.quality-list ul{margin:4px 0 0;padding:0;list-style:none}
+.quality-list li{display:grid;grid-template-columns:30% 1fr;gap:8px;padding:4px 0;overflow-wrap:anywhere;line-height:1.4}
+.quality-list li+li{border-top:1px solid var(--divider-color)}
+.quality-list li span:first-child{color:var(--secondary-text-color)}
+.accordion-summary{text-align:right;white-space:normal;line-height:1.3}
+.accordion-title{overflow-wrap:normal}
+.accordion-head{grid-template-columns:max-content minmax(0,1fr) max-content auto;gap:7px}
+.accordion-head:not(:has(.accordion-badges)){grid-template-columns:max-content minmax(0,1fr) auto;grid-template-areas:"title summary chevron"}
+.accordion-badges{flex-wrap:wrap}
+.cost-head{align-items:center}
+@container(max-width:680px){
+  .energy-card{padding:clamp(12px,3cqi,17px)}
+  .header{margin-bottom:12px;gap:8px}
+  .header h2{font-size:20px}
+  .brand{gap:9px}
+  .brand-icon{width:38px;height:38px;flex-basis:38px;border-radius:13px}
+  .toolbar{padding:8px 10px;margin-bottom:10px;gap:8px}
+  .select-wrap{flex-basis:46%;min-width:0}
+  .select-wrap select{font-size:13px}
+  .overview{gap:9px;margin-bottom:12px}
+  .energy-hero,.cost-panel{min-width:0;min-height:130px;padding:clamp(9px,2.4cqi,14px);border-radius:16px}
+  .hero-number{font-size:clamp(22px,5.3cqi,29px);gap:4px}
+  .hero-number small{font-size:12px}
+  .hero-bottom,.ce-total{gap:5px}
+  .hero-top{gap:5px}
+  .hero-forecast{font-size:10px;gap:3px;padding:4px 6px}
+  .cost-item{padding:8px 0;gap:6px}
+  .cost-icon,.hero-icon{width:26px;height:26px;flex-basis:26px}
+  .cost-copy{column-gap:4px}
+  .cost-copy strong{font-size:clamp(15px,3.4cqi,18px)}
+  .cost-copy em{font-size:10px}
+  .cost-head{margin:0 0 4px;gap:4px}
+  .cost-head small{font-size:10px;text-align:right}
+  .notice{font-size:11px;margin:0 0 10px}
+  .split,.groups{gap:8px}
+  .split{margin:-4px 0 10px}
+  .split>span,.group{padding:9px}
+  .split>span,.group .detail{font-size:11px}
+  .split strong{font-size:13px}
+  .vat-switch{margin-bottom:8px}
+  .accordion-head{padding:11px 0}
+  .accordion-body{padding-bottom:12px}
+  .accordion-title strong{font-size:clamp(14px,3.3cqi,17px)}
+  .accordion-title .eyebrow{font-size:9px}
+  .stat,.record{padding:9px;min-height:62px;gap:6px}
+  .stat-value{font-size:15px}
+  .record-copy strong{font-size:14px;white-space:normal}
+  .stat-icon,.record-icon{width:28px;height:28px;flex-basis:28px}
+  .footer{margin-top:8px;gap:6px}
 }
-@container(max-width:400px){
-  .header h2{font-size:18px}
+@container(max-width:459px){
+  .cost-icon{display:none}
+  .cost-copy strong{white-space:normal}
+  .accordion-summary{font-size:10px}
+  .mini-badge{padding:4px}
+  .accordion-head{gap:5px}
+  .hero-forecast ha-icon{display:none}
+  .status{font-size:10px;padding:6px}
+  .hero-number{margin:5px 0}
+  .split>span{padding:7px}
+  .price-period-head{flex-wrap:wrap;gap:4px}
+  .footer .version{margin-left:0}
+}
+@container(max-width:389px){
+  .overview,.groups{grid-template-columns:minmax(0,1fr)}
+  .energy-hero,.cost-panel{min-height:110px;padding:12px}
+  .hero-number{font-size:25px}
+  .cost-icon{display:grid}
+  .cost-copy strong{font-size:17px}
+  .accordion-head:has(.accordion-badges){grid-template-areas:"title summary chevron" "title badges chevron";grid-template-columns:max-content 1fr auto}
+  .toolbar-copy>ha-icon{display:none}
+  .select-wrap{flex-basis:53%}
+  .toolbar-copy strong{white-space:normal}
+  .stat,.record{align-items:flex-start;flex-direction:column}
+  .quality-list li{grid-template-columns:1fr;gap:1px}
+  .header h2{font-size:17px}
   .brand-icon{width:32px;height:32px;flex-basis:32px}
-  .split>span{padding:9px;font-size:11px}
-  .split strong{width:100%}
-  .header{gap:5px}
-  .status{font-size:10px}
+}
+@container(max-width:339px){
+  .toolbar{align-items:stretch;flex-direction:column}
+  .select-wrap{flex:auto;max-width:none}
+  .accordion-head:not(:has(.accordion-badges)){grid-template-areas:"title chevron" "summary chevron";grid-template-columns:1fr auto}
+  .accordion-summary{text-align:left}
+  .accordion-head:has(.accordion-badges) .accordion-summary{text-align:right}
+  .accordion-badges{gap:2px}
+  .group .detail{font-size:12px}
 }
 ` + "</style>";
   }
@@ -857,6 +951,41 @@ class EnergyInsightsHistoryCard extends EnergyInsightsElement {
     this._config = null;
     this._hass = null;
     this._signature = "";
+    this.shadowRoot.addEventListener("click", event => this._showDetail(event));
+    this.shadowRoot.addEventListener("keydown", event => {
+      if (event.key === "Enter" || event.key === " ") this._showDetail(event);
+    });
+  }
+
+  connectedCallback() {
+    this._observer ??= new ResizeObserver(() => {
+      if (this.clientWidth !== this._width) this._render();
+    });
+    this._observer.observe(this);
+  }
+
+  disconnectedCallback() {
+    this._observer?.disconnect();
+  }
+
+  get scrollPositions() {
+    return Array.from(this.shadowRoot.querySelectorAll?.(".scroll") || [], node => node.scrollLeft);
+  }
+
+  set scrollPositions(offsets) {
+    this.shadowRoot.querySelectorAll?.(".scroll").forEach((node, i) => {
+      // RTL scrolling anchors the newest month at zero in each chart.
+      node.scrollLeft = offsets[i] ?? 0;
+    });
+  }
+
+  _showDetail(event) {
+    const column = event.target.closest?.("[data-month]");
+    if (!column) return;
+    event.preventDefault();
+    const detail = column.closest(".history-panel").querySelector("output");
+    const text = column.getAttribute("aria-label");
+    detail.textContent = detail.textContent === text ? "" : text;
   }
 
   setConfig(config) {
@@ -944,55 +1073,89 @@ class EnergyInsightsHistoryCard extends EnergyInsightsElement {
       }
       return { ...row, series, points, positive, negative };
     });
+    const decimals = kind === "price" ? 3 : 2;
+    const source = col => {
+      if (kind === "energy") return "";
+      if (!("gross" in col.series)) return "CE · " + this._label(col.ce.status);
+      const legacy = col.points.length ? t("Befintlig", "Legacy") : t("Saknas", "Unavailable");
+      return legacy + (col.ce ? t(" · CE ofullständig", " · CE incomplete") : "");
+    };
+    const coverage = col => kind === "cost" && this._valid(col.ce?.coverage_percent)
+      ? t("Täckning ", "Coverage ") + this._unit(col.ce.coverage_percent, "%") : "";
+    const sources = new Set(columns.map(source));
+    const coverages = new Set(columns.map(coverage));
+    const mixed = sources.size > 1;
+    const differentCoverage = coverages.size > 1;
+    const notes = [];
+    if (!mixed && source(columns[0])) notes.push(source(columns[0]));
+    if (!differentCoverage && coverage(columns[0])) notes.push(coverage(columns[0]));
+    if (differentCoverage) notes.push(t("Procent avser CE-täckning", "Percentages show CE coverage"));
+    if (mixed && columns.some(c => c.ce && "gross" in c.series)) {
+      notes.push(t("* CE ofullständig", "* CE incomplete"));
+    }
+
+    const values = columns.map(({ series, ce }) => "gross" in series
+      ? [series.gross, series.net].map(n => this._formatNumber(n, decimals)).join(" / ")
+      : this._formatNumber(kind === "cost" ? ce.total : Object.values(series)[0], decimals));
+    // Reserve room for each label before allowing horizontal scrolling.
+    const lines = values.map(value => value.length > 14 ? value.split(" / ") : [value]);
+    const double = lines.some(line => line.length > 1);
+    const minStep = Math.max(mixed ? 96 : 84, ...lines.flat().map(v => v.length * 6.1 + 8));
+    const minWidth = Math.ceil(minStep * columns.length);
+    // Account for panel padding and borders, plus the standalone card frame.
+    const width = Math.max(minWidth, this._width - (this._config.embedded ? 26 : 68));
+    const step = width / columns.length;
+    const bar = Math.min(48, step * 0.44);
+    const height = 114 + (mixed ? 14 : 0) + (differentCoverage ? 14 : 0);
     const high = Math.max(...columns.map(c => c.positive));
     const low = Math.min(...columns.map(c => c.negative));
-    const y = v => 98 - 68 * (v - low) / (high - low || 1);
-    const width = Math.max(246, columns.length * 124);
-    const step = width / columns.length;
-    const decimals = kind === "price" ? 3 : 2;
+    const y = v => 88 - (double ? 51 : 64) * (v - low) / (high - low || 1);
     const text = (value, x, at, style = "x-label") =>
       '<text class="' + style + '" x="' + x + '" y="' + at + '">' + this._escape(value) + '</text>';
     const marks = columns.map(({ month, series, points, ce }, i) => {
       const x = step * (i + 0.5);
       const legacy = "gross" in series;
-      const mark = points.map(({ key, from, to, value }) => {
-        const tooltip = '<title>' + this._month(month) + ' · ' + labels[key] + ' ' + this._unit(value, unit, decimals) + '</title>';
+      const mark = points.map(({ key, from, to }) => {
         if (kind === "price") {
           const prev = columns[i - 1];
           const prior = prev?.points.find(p => p.key === key);
           const adjacent = prev && new Date(month + "-01").getTime() - new Date(prev.month + "-01").getTime() <= 31 * 86400000;
           const line = prior && adjacent ? '<line class="line ' + key + '" x1="' + (x-step) + '" y1="' +
             y(prior.to) + '" x2="' + x + '" y2="' + y(to) + '"/>' : "";
-          return line + '<circle class="point ' + key + '" cx="' + x + '" cy="' + y(to) + '" r="4">' + tooltip + '</circle>';
+          return line + '<circle class="point ' + key + '" cx="' + x + '" cy="' + y(to) + '" r="4"/>';
         }
-        const left = legacy ? (key === "gross" ? x - 25 : x + 1) : x - 20;
-        return '<rect class="bar ' + key + '" x="' + left + '" width="' + (legacy ? 24 : 40) +
+        const left = legacy ? (key === "gross" ? x - bar / 2 - 1 : x + 1) : x - bar / 2;
+        return '<rect class="bar ' + key + '" x="' + left + '" width="' + (legacy ? bar / 2 : bar) +
           '" rx="' + (legacy || kind === "energy" ? 4 : 1) + '" y="' + Math.min(y(from), y(to)) +
-          '" height="' + Math.abs(y(from) - y(to)) + '">' + tooltip + '</rect>';
+          '" height="' + Math.abs(y(from) - y(to)) + '"/>';
       }).join("");
-      const value = legacy ? [series.gross, series.net].map(n => this._formatNumber(n, decimals)).join(" / ")
-        : this._formatNumber(kind === "cost" ? ce.total : Object.values(series)[0], decimals);
-      let caption = text(value, x, 16, "value-label") + text(this._monthLabel(month), x, 116);
-      if (kind !== "energy") {
-        const source = legacy ? (points.length ? t("Befintlig", "Legacy") : t("Saknas", "Unavailable"))
-          : "CE · " + this._label(ce.status);
-        caption += text(source, x, 131, "source");
-        if (ce && legacy) caption += text(t("CE ofullständig", "CE incomplete"), x, 145);
-        if (kind === "cost" && this._valid(ce?.coverage_percent)) {
-          caption += text(t("Täckning ", "Coverage ") + this._unit(ce.coverage_percent, "%"), x, 159);
-        }
+      const col = columns[i];
+      const details = [this._fullMonth(month), mixed ? source(col) : "", differentCoverage ? coverage(col) : "",
+        ...points.map(p => kind === "energy" ? this._unit(p.value, unit, decimals)
+          : labels[p.key] + " " + this._unit(p.value, unit, decimals))].filter(Boolean).join(" · ");
+      let caption = lines[i].map((v, j) => text(v, x, 14 + j * 13, "value-label")).join("") +
+        text(this._monthLabel(month), x, 105, month === this._monthKey ? "x-label current" : "x-label");
+      if (mixed) {
+        const label = legacy ? source(col).split(" · ")[0] + (ce ? "*" : "") : source(col);
+        caption += text(label, x, 119, "source");
       }
-      return '<g>' + mark + caption + '</g>';
+      if (differentCoverage && coverage(col)) {
+        caption += text(this._unit(ce.coverage_percent, "%"), x, mixed ? 133 : 119);
+      }
+      return '<g data-month="' + month + '" role="button" tabindex="0" aria-label="' + this._escape(details) +
+        '"><title>' + this._escape(details) + '</title><rect x="' + (x - step / 2) +
+        '" width="' + step + '" height="' + height + '" fill="transparent"/>' + mark + caption + '</g>';
     }).join("");
-    const height = kind === "energy" ? 125 : kind === "cost" ? 167 : 152;
     const keys = new Set(columns.flatMap(col => Object.keys(col.series)));
     const legend = kind === "energy" ? "" : '<span class="legend">' + [...keys].map(key =>
       '<span><i class="' + key + '"></i> ' + labels[key] + '</span>').join("") + '</span>';
-    const chart = '<div class="scroll" tabindex="0" aria-label="' + title + '"><svg style="min-width:' + width + 'px" viewBox="0 0 ' +
-      width + ' ' + height + '" role="img" aria-label="' + title + '"><line class="baseline" x1="0" y1="' +
+    const chart = '<div class="scroll" tabindex="0" aria-label="' + title + '"><svg style="min-width:' + minWidth + 'px" viewBox="0 0 ' +
+      width + ' ' + height + '" role="group" aria-label="' + title + '"><line class="baseline" x1="0" y1="' +
       y(0) + '" x2="' + width + '" y2="' + y(0) + '"/>' + marks + '</svg></div>';
-    const basis = kind !== "energy" && columns.some(c => c.ce) ? t(" · CE inkl. moms", " · CE incl. VAT") : "";
-    return this._panel(title, unit + basis, legend, chart);
+    const hasCE = kind !== "energy" && columns.some(c => !("gross" in c.series));
+    const basis = hasCE ? t(" · CE inkl. moms", " · CE incl. VAT") : "";
+    const note = notes.length ? '<div class="chart-note">' + this._escape(notes.join(" · ")) + '</div>' : "";
+    return this._panel(title, unit + basis, legend, chart + note + '<output></output>');
   }
 
   _panel(title, subtitle, legend, chart) {
@@ -1002,6 +1165,8 @@ class EnergyInsightsHistoryCard extends EnergyInsightsElement {
 
   _render() {
     if (!this.shadowRoot || !this._config) return;
+    const offsets = this.scrollPositions;
+    this._width = this.clientWidth || 0;
     const entity = energyInsightsEntity(this._hass, this._config.statistics_entity);
     const attrs = entity?.attributes || {};
     const rows = this._months(attrs);
@@ -1014,7 +1179,7 @@ class EnergyInsightsHistoryCard extends EnergyInsightsElement {
       : '<div class="empty"><ha-icon icon="mdi:chart-line-variant"></ha-icon><strong>' +
         t("Ingen månadshistorik ännu", "No monthly history yet") + '</strong></div>';
     const scope = rows.length
-      ? rows.length + t(" mån · från ", " mo · from ") + this._fullMonth(rows[0].month) + (rows.length > 2 ? t(" · Bläddra i sidled", " · Scroll sideways") : "")
+      ? rows.length + t(" mån · från ", " mo · from ") + this._fullMonth(rows[0].month)
       : t("Ingen historik ännu", "No history yet");
 
     const embedded = Boolean(this._config.embedded);
@@ -1037,7 +1202,16 @@ class EnergyInsightsHistoryCard extends EnergyInsightsElement {
       '@container(max-width:430px){.history-card{padding:15px}.history-panel{padding:12px 10px 6px}.panel-head{flex-direction:column}.legend{margin-top:2px}.value-label{font-size:7px}.x-label{font-size:7px}}' +
       `
         ha-card{display:block}
-        .history-panel{min-width:0}
+        .history-panel{min-width:0;padding:10px 12px 8px}
+        .history-grid{gap:8px}
+        .panel-head{flex-direction:row;gap:4px}
+        .panel-head strong{font-size:14px}
+        .chart-note,output{font-size:11px;line-height:1.4;color:var(--secondary-text-color);text-align:center}
+        output:not(:empty){display:block;padding:6px;border-radius:8px;background:color-mix(in srgb,var(--ei-accent) 9%,transparent);color:var(--primary-text-color)}
+        [data-month]{cursor:pointer}
+        [data-month]:hover>rect:first-of-type{fill:color-mix(in srgb,var(--ei-accent) 6%,transparent)}
+        .x-label.current{font-weight:750;fill:var(--primary-text-color)}
+        .source{font-size:10px}
         .panel-head,.legend{flex-wrap:wrap}
         .legend i.retail,.legend i.average{background:var(--ei-accent)}
         .legend i.grid{background:var(--ei-success)}
@@ -1048,12 +1222,17 @@ class EnergyInsightsHistoryCard extends EnergyInsightsElement {
         .bar.grid{fill:var(--ei-success)}
         .bar.tax{fill:var(--warning-color,#ed9a32)}
         .line.average{stroke:var(--ei-accent)}
-        .source,.x-label,.value-label{font-size:11px}
+        .x-label,.value-label{font-size:11px}
         .source{fill:var(--primary-text-color);text-anchor:middle;font-weight:600}
       ` +
       '</style>' + outerOpen + header + '<div class="history-grid">' +
       body + '</div><footer class="history-footer"><ha-icon icon="mdi:calendar-range"></ha-icon><span>' +
       scope + '</span></footer>' + outerClose;
+    this.scrollPositions = offsets;
+    const panels = this.shadowRoot.querySelectorAll?.(".scroll");
+    if (panels && Array.from(panels).some(el => el.scrollWidth > el.clientWidth)) {
+      this.shadowRoot.querySelector(".history-footer span").textContent += t(" · Bläddra i sidled", " · Scroll sideways");
+    }
   }
 }
 

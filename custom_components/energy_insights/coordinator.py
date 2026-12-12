@@ -6,6 +6,7 @@ import asyncio
 import logging
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
+from math import isfinite
 from typing import Any
 
 from homeassistant.components.recorder import get_instance
@@ -129,6 +130,9 @@ class EnergyInsightsData:
     price_hour_rows: int
     price_records_source: str
     price_record_days: int
+    history_start: str
+    price_window_start: str
+    price_history_start: str | None
     price_vat_rate: float | None
     price_records_error: str | None
     gross_cost_month_rows: int
@@ -375,14 +379,23 @@ def _peak_power(
     return normalized, local_start.strftime("%Y-%m-%d %H:%M")
 
 
+def _finite_price(raw: Any) -> float | None:
+    try:
+        value = float(raw)
+    except (TypeError, ValueError):
+        return None
+    return value if isfinite(value) else None
+
 
 def _price_extremes(
     result: dict[str, list[dict[str, Any]]],
     statistic_id: str | None,
     start_ts: float,
     end_ts: float,
+    *,
+    observed_days: set[date] | None = None,
 ) -> tuple[float | None, str | None, float | None, str | None]:
-    """Return lowest/highest hourly price and Recorder bucket times."""
+    """Collect actual local price dates while finding Recorder extremes."""
     if not statistic_id:
         return None, None, None, None
 
@@ -392,25 +405,24 @@ def _price_extremes(
     high_start: float | None = None
 
     for row in result.get(statistic_id, []):
-        row_start = float(row.get("start", 0))
-        if not (start_ts <= row_start < end_ts):
+        row_start = _finite_price(row.get("start"))
+        if row_start is None or not start_ts <= row_start < end_ts:
             continue
 
         # The Nord Pool custom sensor currently declares state_class "total",
         # so Recorder stores its long-term value as "state". Keep mean/min/max
         # fallbacks for compatible price sensors using measurement statistics.
-        state_value = row.get("state")
-        if state_value is not None:
-            low_candidate = high_candidate = float(state_value)
-        else:
-            mean_value = row.get("mean")
-            if mean_value is not None:
-                low_candidate = high_candidate = float(mean_value)
-            else:
-                row_min = row.get("min")
-                row_max = row.get("max")
-                low_candidate = float(row_min) if row_min is not None else None
-                high_candidate = float(row_max) if row_max is not None else None
+        value = _finite_price(row.get("state"))
+        if value is None:
+            value = _finite_price(row.get("mean"))
+        low_candidate = value if value is not None else _finite_price(row.get("min"))
+        high_candidate = value if value is not None else _finite_price(row.get("max"))
+        if low_candidate is None and high_candidate is None:
+            continue
+        if observed_days is not None:
+            observed_days.add(
+                datetime.fromtimestamp(row_start, dt_util.DEFAULT_TIME_ZONE).date()
+            )
 
         if low_candidate is not None and (
             low_value is None or low_candidate < low_value
@@ -435,8 +447,6 @@ def _price_extremes(
         high_time = high_local.strftime("%Y-%m-%d %H:%M")
 
     return low_value, low_time, high_value, high_time
-
-
 
 
 class EnergyInsightsCoordinator(DataUpdateCoordinator[EnergyInsightsData]):
@@ -642,7 +652,12 @@ class EnergyInsightsCoordinator(DataUpdateCoordinator[EnergyInsightsData]):
             except (TypeError, ValueError):
                 continue
             start = self._parse_price_time(item.get("start"))
-            if start is not None and start <= now:
+            if (
+                start is not None
+                and start.date() == now.date()
+                and start <= now
+                and isfinite(value)
+            ):
                 values.append((value, start))
 
         if not values:
@@ -693,7 +708,12 @@ class EnergyInsightsCoordinator(DataUpdateCoordinator[EnergyInsightsData]):
                 config,
             )
             start = self._parse_price_time(row.get("deliveryStart"))
-            if converted is not None and start is not None:
+            if (
+                converted is not None
+                and isfinite(converted)
+                and start is not None
+                and start.date() == day
+            ):
                 values.append((converted, start))
 
         if not values:
@@ -721,7 +741,7 @@ class EnergyInsightsCoordinator(DataUpdateCoordinator[EnergyInsightsData]):
     ) -> tuple[
         tuple[float | None, str | None, float | None, str | None],
         tuple[float | None, str | None, float | None, str | None],
-        int,
+        set[date],
         float | None,
         str | None,
     ] | None:
@@ -771,20 +791,31 @@ class EnergyInsightsCoordinator(DataUpdateCoordinator[EnergyInsightsData]):
         if cache_changed:
             await self._save_price_cache()
 
-        days = dict(self._price_days)
+        # Persisted dates can extend outside the active year or configured range.
+        # Only count records that participate in the displayed extremes.
+        days = {}
+        for key, record in self._price_days.items():
+            try:
+                day = date.fromisoformat(key)
+            except ValueError:
+                continue
+            if (
+                first_day <= day < today
+                and isinstance(record, dict)
+                and record.get("low_time")
+                and record.get("high_time")
+                and _finite_price(record.get("low")) is not None
+                and _finite_price(record.get("high")) is not None
+            ):
+                days[day] = record
         today_record = self._daily_record_from_raw_today(entity_id, now)
-        if today_record is not None:
-            days[today.isoformat()] = today_record
+        if today >= first_day and today_record is not None:
+            days[today] = today_record
 
         def period_extremes(
             start_day: date,
         ) -> tuple[float | None, str | None, float | None, str | None]:
-            records = [
-                record
-                for day_key, record in days.items()
-                if start_day <= date.fromisoformat(day_key) <= today
-                and isinstance(record, dict)
-            ]
+            records = [record for day, record in days.items() if day >= start_day]
             if not records:
                 return None, None, None, None
 
@@ -800,13 +831,7 @@ class EnergyInsightsCoordinator(DataUpdateCoordinator[EnergyInsightsData]):
         return (
             period_extremes(month_start_local.date()),
             period_extremes(first_day),
-            len(
-                [
-                    day_key
-                    for day_key in days
-                    if first_day <= date.fromisoformat(day_key) <= today
-                ]
-            ),
+            set(days),
             float(config["vat_rate"]),
             "; ".join(errors[:3]) if errors else None,
         )
@@ -860,9 +885,8 @@ class EnergyInsightsCoordinator(DataUpdateCoordinator[EnergyInsightsData]):
 
         tz = dt_util.DEFAULT_TIME_ZONE
         month_start_local = datetime(now.year, now.month, 1, tzinfo=tz)
-        year_start_local = datetime(now.year, 1, 1, tzinfo=tz)
-        if self.history_start.year == now.year and self.history_start > year_start_local:
-            year_start_local = self.history_start
+        # Price records always refer to the current local month and year.
+        year_start_local = max(datetime(now.year, 1, 1, tzinfo=tz), self.history_start)
         price_start = dt_util.as_utc(year_start_local)
 
         recorder_status = "ok"
@@ -982,7 +1006,7 @@ class EnergyInsightsCoordinator(DataUpdateCoordinator[EnergyInsightsData]):
         )
 
         price_records_source = "recorder_hourly"
-        price_record_days = 0
+        price_days: set[date] = set()
         price_vat_rate: float | None = None
         price_records_error: str | None = None
 
@@ -1001,7 +1025,7 @@ class EnergyInsightsCoordinator(DataUpdateCoordinator[EnergyInsightsData]):
             (
                 month_extremes,
                 year_extremes,
-                price_record_days,
+                price_days,
                 price_vat_rate,
                 price_records_error,
             ) = nordpool_records
@@ -1027,7 +1051,7 @@ class EnergyInsightsCoordinator(DataUpdateCoordinator[EnergyInsightsData]):
             ) = _price_extremes(
                 price_stats,
                 price_id,
-                dt_util.as_utc(month_start_local).timestamp(),
+                max(price_start.timestamp(), month_start_local.timestamp()),
                 dt_util.as_utc(now).timestamp(),
             )
 
@@ -1041,6 +1065,7 @@ class EnergyInsightsCoordinator(DataUpdateCoordinator[EnergyInsightsData]):
                 price_id,
                 price_start.timestamp(),
                 dt_util.as_utc(now).timestamp(),
+                observed_days=price_days,
             )
 
         monthly_history = _monthly_history(
@@ -1173,7 +1198,10 @@ class EnergyInsightsCoordinator(DataUpdateCoordinator[EnergyInsightsData]):
                 len(price_stats.get(price_id, [])) if price_id else 0
             ),
             price_records_source=price_records_source,
-            price_record_days=price_record_days,
+            price_record_days=len(price_days),
+            history_start=self.history_start.date().isoformat(),
+            price_window_start=year_start_local.date().isoformat(),
+            price_history_start=min(price_days).isoformat() if price_days else None,
             price_vat_rate=price_vat_rate,
             price_records_error=price_records_error,
             gross_cost_month_rows=(

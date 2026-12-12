@@ -1,6 +1,6 @@
 # Roadmap — full electricity cost engine
 
-2026-12-12 — Development version `2026.12.0b3` builds on HACS prerelease `2026.12.0b2`. No b3 release approved.
+2026-12-12 — Development version `2026.12.0b4` builds on HACS prerelease `2026.12.0b3`. No b4 release approved.
 
 ## Scope and principles
 
@@ -17,7 +17,7 @@
 ### b1 — contract model and configuration
 - [x] Independent retail, grid and billing histories with inclusive local dates and duplicate protection.
 - [x] Retail provider, spot/fixed/monthly variable price model, markup, fixed price, monthly fee, VAT basis and optional external price source.
-- [x] Grid provider, optional fuse rating, transfer charge, monthly subscription, VAT basis and optional demand charge flag. Time windows remain in b5.
+- [x] Grid provider, optional fuse rating, transfer charge, monthly subscription, VAT basis and optional demand charge flag. Time windows remain in b6.
 - [x] Optional direct/submeter agreement, measured energy share and independent retail/grid/demand fee allocations by percentage or monthly amount.
 - [x] Setup and reconfiguration in Swedish and English. Unknown values stay blank. Legacy sources work without a contract.
 - [x] Versioned config entry data, one update after validation, lazy initialization and disk reload test. See [HANDOFF.md](HANDOFF.md) for storage details.
@@ -39,21 +39,32 @@
 - [x] Provide balanced VAT-inclusive and exclusive breakdowns, contract details and quality diagnostics in Swedish and English.
 - [x] Render three monthly charts with signed stacks from cached daily history, separate cost sources and explicit coverage. Preserve expansion and VAT state on sensor refresh.
 - [x] Exercise rounding, gaps, revisions, long histories and frontend modes. Synchronize backend, card, loader and manifest versions.
-- [ ] Validate an approved b3 prerelease on live HA, including mobile layout and cache refresh. Compare costs with actual bills and the tenant allocation.
+- [x] Maintainer visually reviewed b3 on live HA. See [b3 observations](HANDOFF.md#b3-runtime-observations) for verified features, layout regressions and the price label discrepancy.
+- [ ] Check mobile layout, cache refresh, actual bills and tenant allocation.
 
-### b4 — archive and legacy cleanup
+### b4 — UI Polish & Corrections
+- [x] Restore compact consumption, cost, accordion and specification layouts using card width. Format specification charges to two decimals and group missing terms and tariff references.
+- [x] Fit four months at 480–500 px. Keep individual scroll offsets and show shared status once per chart. Keep legacy and CE presentation separate.
+- [x] Derive the first observed price date from the same data used for annual extrema. Test both price sources, gaps and local year rollover.
+- [x] Exercise the four cost modes across nine widths and two themes in Chromium with simulated HA data.
+- [ ] On an approved HACS prerelease, verify actual Lovelace widths, price dates, month selection, scrolling and touch interaction.
+
+### b5 — archive and legacy cleanup
 - [ ] Coordinate prepared HA_Garaget/dev migration to /config/energy_insights/el_manadsarkiv.csv.
 - [ ] Use actual live CSV as source, not stale repository copy; stop writer during migration, back up, compare checksums and verify months; do not overwrite differing files.
 - [ ] Preserve existing CSV schema/history; design optional versioned cost-component exports separately.
 - [ ] Verify next archive write, then retire old package/script only after Python parity and dependency audit.
 - [ ] Review year rollover, period selection and forecast; keep persistent files outside HACS-managed integration.
 
-### b5 — advanced tariffs and release hardening
+### b6 — advanced tariffs and release hardening
 - [ ] Modular optional demand-charge engine (peak count, time windows, seasons, exclusions, interval duration).
 - [ ] Tenant meter cannot establish property-wide demand charge; use explicit agreed allocation or external invoice/input, otherwise unknown.
 - [ ] Time-dependent transfer tariffs and provider presets only with verified tariff documents; manual overrides.
 - [ ] Unit tests for leap years, DST, boundary dates, missing data, negative prices, partial months, VAT, allocations and restarts.
 - [ ] Reconcile full billing periods against reference invoices; verify legacy September baseline and UI/mobile/cache behavior.
+
+### Stable — after verification
+- [ ] Obtain maintainer approval after runtime, persistence, performance, billing and migration checks.
 
 ## Release gates
 

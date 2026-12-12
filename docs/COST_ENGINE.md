@@ -1,4 +1,4 @@
-# Electricity costs in 2026.12.0b3
+# Electricity costs in 2026.12.0b4
 
 ## Enabling the calculation
 
@@ -8,7 +8,7 @@ Select the relevant sections in **Add contract terms**. Each record is a complet
 
 - **Electricity supply** supports a fixed rate, a spot sensor or a monthly variable price. Enter a signed markup or discount separately. The selected VAT basis applies to the rate, markup and monthly fee. For spot, select a price without energy tax, grid fees or the separately entered markup. Check the sensor's VAT basis and units before using it.
 - **Monthly variable rate** uses the VAT basis of the corresponding retail contract. The price applies from the given date within that month only. A change of supplier requires a new rate. Enter a preliminary price for an estimate. To settle it, submit the same date and just the invoiced price. Both values are retained and the invoiced value takes precedence, including zero. A missing monthly rate never falls back to spot.
-- **Grid** has its own VAT basis, transfer charge, monthly fee and demand flag. Set demand to **No** only when known. A demand tariff without a known payable amount prevents a complete total. A submeter agreement may specify a fixed demand payment or an explicit zero share. Site peak calculations are deferred to b5.
+- **Grid** has its own VAT basis, transfer charge, monthly fee and demand flag. Set demand to **No** only when known. A demand tariff without a known payable amount prevents a complete total. A submeter agreement may specify a fixed demand payment or an explicit zero share. Site peak calculations are deferred to b6.
 - **Billing agreement** in direct mode assigns all measured energy and fees. In submeter mode specify the payable share of measured kWh and each fixed fee independently. Each fixed fee accepts either a percentage of the supplier amount or the agreed payment including VAT. An agreed amount replaces that fee. A zero share requires no supplier fee. No property-wide energy or peak is inferred. The meter reading is used without deductions for individual loads.
 - **Energy tax** requires an explicit selection. Standard and regional rates follow the local calendar year. Manual tax is the net amount after any deduction in SEK/kWh, valid from the chosen date through December 31 unless superseded. No deduction is applied to an override. Add another dated record for subsequent years.
 
@@ -74,9 +74,17 @@ For each basis Python rounds the full Decimal total to öre using half-up roundi
 
 `agreement` describes configured terms on the last local day of the selected period. Applied tariff versions in the result identify actual historical inputs, including earlier changes. `energy_kwh` is the consumption tile, `energy_as_of` is the last live override update when available, and `period_end` is the exclusive query boundary. That boundary does not guarantee a reading at that instant. Compare these with CE `measured_kwh`, `billed_kwh` and `as_of` when investigating differences.
 
+### Price record dates
+
+The consumption selector controls `period_start` and `period_end`. The two price panels always use the current HA-local month and year. The lower bound for annual records, `price_window_start`, is the later of January 1 and the configured `history_start` normalized to the first day of its month.
+
+`price_history_start` is the earliest local day that contributes to the annual extrema. `price_record_days` counts distinct days with usable prices, including days with partial data. Neither attribute establishes continuous interval coverage. The quarter-hour source uses saved daily records and elapsed readings from today. The hourly source counts finite Recorder candidates in the existing query, including zero and negative prices. Empty sources have no observed start. Older backends omit the attribute, so the card omits the date rather than inferring it from the energy period.
+
 ### Monthly charts and performance
 
 The independent `cost_history` series is joined by month with the original `monthly_history`. CE rows contain status and energy and cost coverage. Complete and estimated rows include VAT-inclusive `retail`, `grid`, `tax`, `total` and `average`. Missing calendar days reduce coverage and withhold the CE total, including on 23/25-hour days. The charts use one cost source per month, keep the consumption series independent and break price lines at gaps or source changes. The JavaScript only scales the signed stacks for drawing.
+
+The card uses a minimum readable label width and scales each SVG to the available space. Long histories start at the latest month. Each graph restores its own horizontal offset on refresh. Shared status and coverage appear below the graph, while mixed sources use month labels and a key. Hover, tap or press Enter on a month for details. The CE VAT label appears only when the chart contains a usable CE series. The cost specification displays SEK amounts with two decimals and per-kWh rates with up to three. The underlying calculations and storage are unchanged in b4.
 
 Only saved closed days in the active revision contribute to previous months. Selecting the current month or year also supplies a transient month-to-date row through the same cutoff. A different selection omits that transient row. No bulk backfill runs when opening the graphs. Select a historical period to populate it from available statistics. Summaries are cached in memory by ledger snapshot, month, history start, time zone and revisions. The first aggregation runs in an executor. The new series is excluded from Recorder storage. No new Store format or Recorder query is required.
 

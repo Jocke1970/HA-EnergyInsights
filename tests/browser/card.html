@@ -1,0 +1,127 @@
+<!doctype html>
+<meta charset="utf-8">
+<style>
+body { font: 14px/1.35 Arial, sans-serif; --card-background-color: white; --primary-text-color: #182536;
+  --secondary-text-color: #526276; --divider-color: #dbe0e6; --primary-color: #0876c6; }
+.dark { background:#15191f; --card-background-color:#202630; --primary-text-color:#efefef;
+  --secondary-text-color:#c3d0db; --divider-color:#474d53; --primary-color:#4ac0ff; }
+</style>
+<energy-insights-card></energy-insights-card>
+<script>
+// Lightweight icon stand-ins for the HA shell. Use the actual card and its own styles.
+customElements.define("ha-icon", class extends HTMLElement {
+  connectedCallback() {
+    this.style.cssText = "display:inline-flex;width:var(--mdc-icon-size,24px);height:var(--mdc-icon-size,24px);flex-shrink:0";
+    const icon = this.getAttribute("icon").slice(4);
+    const paths = {
+      "chevron-down":"M6 9l6 6 6-6", "lightning-bolt":"M14 2L5 14h6l-1 8 9-12h-6Z",
+      "calendar-range":"M4 5H20V21H4ZM4 10H20M8 3V7M16 3V7M8 15H16",
+      "chart-line":"M3 4V20H21M6 15L11 9L15 12L21 5",
+      "information-outline":"M12 2a10 10 0 1 1 0 20a10 10 0 1 1 0-20M12 11V17M12 7V7.5",
+      "clock-outline":"M12 2a10 10 0 1 1 0 20a10 10 0 1 1 0-20M12 6V12L16 14",
+      "arrow-up":"M12 20V4M5 11L12 4L19 11", "arrow-down":"M12 4V20M5 13L12 20L19 13",
+      "cash":"M2 5H22V19H2ZM12 8a4 4 0 1 1 0 8a4 4 0 1 1 0-8",
+      "cash-minus":"M2 5H22V19H2ZM8 12H16",
+    };
+    this.innerHTML = '<svg viewBox="0 0 24 24"><path stroke="currentColor" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="' +
+      (paths[icon] || paths["chart-line"]) + '"/></svg>';
+  }
+});
+const card = document.querySelector("energy-insights-card");
+const root = () => card.shadowRoot;
+const historyRoot = () => root().querySelector("energy-insights-history-card").shadowRoot;
+const scrolls = () => [...historyRoot().querySelectorAll(".scroll")];
+const gross = {
+  items:{supply:82.64, markup:-2, retail_fixed:12, transfer:15, grid_fixed:33, tax:49.61, demand:0},
+  retail:92.64, grid:48, grid_with_tax:97.61, total:190.25, variable:145.25, fixed:45, average:1.726, marginal:1.318
+};
+const partial = {items:{tax:49.61}};
+const attrs = {
+  period:"2026-12", current_month:"2026-12", period_start:"2026-12-01T00:00:00+01:00",
+  period_end:"2026-12-12T16:11:00+01:00", recorder_status:"ok",
+  price_vat_rate:0.25, price_records_source:"nordpool_quarter_hour", price_history_start:"2026-09-01",
+  price_record_days:103, price_low_year_sek_kwh:-0.07, price_low_year_time:"2026-10-05 22:00",
+  price_high_year_sek_kwh:4.89, price_high_year_time:"2026-11-02 18:15",
+  price_low_month_sek_kwh:0.123, price_high_month_sek_kwh:3.654, peak_power_kw:4.15,
+  price_low_month_time:"2026-12-04 01:45", price_high_month_time:"2026-12-02 17:00",
+  energy_kwh:111.03, cost_gross_sek:182.73, cost_net_sek:146.19,
+  average_price_gross_sek_kwh:1.646, average_price_net_sek_kwh:1.317,
+  forecast_month_kwh:286, average_kwh_per_day:9.21,
+  highest_day_kwh:12.18, lowest_day_kwh:7.54, highest_day_date:"2026-12-09", lowest_day_date:"2026-12-04",
+  peak_power_time:"2026-12-09 07:30",
+};
+let update=0;
+function render({width, dark, status, sections, count=4, language="sv", mixed=false, long=false, refresh=false}) {
+  document.body.className = dark ? "dark" : "";
+  card.style.width = width + "px";
+  const incomplete = status === "incomplete";
+  const ce = {
+    status, total_sek:incomplete ? null : 190.25, average_sek_kwh:1.726, vat_sek:38.05,
+    forecast_month_sek:482.25, breakdown:{gross:incomplete ? partial : gross},
+    measured_kwh:110.73, billed_kwh:incomplete ? null : 110.24, energy_coverage_percent:99.94,
+    coverage_percent:incomplete ? 0 : 99.94, as_of:"2026-12-12T16:05:00+01:00",
+    tariff_versions:["tax:2026-09-01","tax_rate:standard:2026:0.360","meter:sensor.energy_consumption_" + "abcdefgh".repeat(6)],
+    estimates:status === "estimated" ? ["preliminary_monthly_price"] : [],
+    missing:incomplete ? ["retail.price_model","retail_fixed","retail.vat_basis","grid.transfer_sek_kwh","grid_fixed","demand","billing.mode","billing.grid_fixed"] : [],
+  };
+  const months = Array.from({length:count}, (_,i) => new Date(Date.UTC(2026,12-count+i,1)).toISOString().slice(0,7));
+  const monthly_history = months.map((month,i) => ({month,energy_kwh:[257,243,272,111.03][i%4],
+    cost_gross_sek:long ? 12345.67 : [314.16,351.04,416.98,182.73][i%4],
+    cost_net_sek:long ? 9876.54 : [251.33,280.83,333.58,146.19][i%4],
+    avg_price_gross_sek_kwh:[1.22,1.44,1.53,1.646][i%4],avg_price_net_sek_kwh:[0.98,1.16,1.23,1.317][i%4]}));
+  const cost_history = months.map((month,i) => mixed && i % 2
+    ? (i===1 ? {month,status:"calculated",retail:-80,grid:18,tax:12,total:-50,average:-0.206,coverage_percent:100}
+      : {month,status:"estimated",retail:92.64,grid:48,tax:49.61,total:190.25,average:1.726,coverage_percent:99.94})
+    : {month,status:"incomplete",coverage_percent:0});
+  const data = {...attrs,backend_version:ENERGY_INSIGHTS_CARD_VERSION,monthly_history,
+    cost_history:status ? cost_history : [],calculated_cost:status ? ce : null,
+    agreement:long ? {retail_provider:"Elhandelsleverantör".repeat(8),grid_provider:"Nätägare".repeat(18)} : {}};
+  card.hass = {language,config:{time_zone:"Europe/Stockholm"},states:{
+    "select.energy_insights_period":{state:data.period,attributes:{options:[data.period,"2026"]}},
+    "sensor.energy_insights_statistik":{attributes:data,last_updated:new Date(Date.UTC(2026,11,12,15,11,++update%60)).toISOString()},
+  }};
+  if (!refresh) {
+    for (const section of ["costs","stats","prices","history","quality"]) {
+      const button = root().querySelector('[data-section="'+section+'"]');
+      if (button && sections.includes(section) !== (button.getAttribute("aria-expanded")==="true")) button.click();
+    }
+  }
+}
+function check({width,status,count=4}) {
+  const issues = [];
+  const find = sel => root().querySelector(sel);
+  const box = el => el.getBoundingClientRect();
+  const columns = (els, name) => {
+    const [a,b] = [...els].map(box);
+    if (width>=400 && (a.top!==b.top || a.height!==b.height)) issues.push(name);
+    if (width<=360 && a.top===b.top) issues.push("stack "+name);
+  };
+  columns(find(".overview").children,"overview");
+  if (status) columns(find(".groups").children,"groups");
+  if (width>=400) {
+    const ratio = box(find(".energy-hero")).width/box(find(".overview")).width;
+    if (ratio<0.37 || ratio>0.42) issues.push("ratio");
+    for (const item of root().querySelectorAll(".accordion-head")) {
+      const title=box(item.querySelector(".accordion-title")),info=box(item.querySelector(".accordion-summary"));
+      if (info.left<title.right || info.top>title.bottom) issues.push("summary "+item.dataset.section);
+    }
+    for (const forecast of root().querySelectorAll(".hero-forecast")) {
+      if (box(forecast).height>26) issues.push("forecast");
+    }
+  }
+  for (const host of [root(),historyRoot()]) for (const el of host.querySelectorAll("*")) {
+    if (el.clientWidth && el.scrollWidth>el.clientWidth+1 && !el.classList.contains("scroll")) issues.push("overflow "+el.className);
+  }
+  for (const el of scrolls()) {
+    if (width>=480 && count===4 && el.scrollWidth>el.clientWidth) issues.push("unnecessary scroll");
+    if (count>=12 && el.scrollWidth<=el.clientWidth) issues.push("no scroll");
+    const svg=el.querySelector("svg").viewBox.baseVal;
+    for (const txt of el.querySelectorAll("text")) {
+      const r=txt.getBBox();
+      if (r.x<0 || r.x+r.width>svg.width || r.y<0 || r.y+r.height>svg.height) issues.push("label "+txt.textContent);
+    }
+    if (el.querySelector("g:last-of-type").getBoundingClientRect().right>box(el).right+1) issues.push("latest");
+  }
+  return issues;
+}
+</script>

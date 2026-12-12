@@ -131,11 +131,11 @@ test("all accordions and the VAT choice survive HA updates, including discounts"
   const sections = ["costs", "stats", "prices", "history", "quality"];
   assert.deepEqual([...html(card).matchAll(/data-section="(.*?)" aria-expanded="false"/g)].map(m => m[1]), sections);
   for (const section of sections) click(card, section);
-  assert.match(html(card), /−10 kr.*−2 kr.*Delsumma.*Effektavgift.*0 kr.*27,25 kr.*25,25 kr.*Varav moms.*5,05 kr/);
+  assert.match(html(card), /−10,00 kr.*−2,00 kr.*Delsumma.*Effektavgift.*0,00 kr.*27,25 kr.*25,25 kr.*Varav moms.*5,05 kr/);
   click(card, null, "net");
   dashboard({ calculated_cost: ce, energy_kwh: 18.1 }, "2026-12", "sv", card);
   assert.equal(html(card).match(/aria-expanded="true"/g).length, 5);
-  assert.match(html(card), /18,1.*data-basis="net" aria-pressed="true".*−8 kr.*−1,6 kr.*21,8 kr.*20,2 kr.*5,05 kr.*16 kr.*4,2 kr.*2,02 kr\/kWh.*0,42 kr\/kWh/);
+  assert.match(html(card), /18,1.*data-basis="net" aria-pressed="true".*−8,00 kr.*−1,60 kr.*21,80 kr.*20,20 kr.*5,05 kr.*16,00 kr.*4,20 kr.*2,02 kr\/kWh.*0,42 kr\/kWh/);
   click(card, null, "gross");
   assert.match(html(card), /Varav moms/);
 });
@@ -184,7 +184,8 @@ test("mixed history keeps one source per month, signed stacks and gaps in price 
   assert.equal((output.match(/<svg /g) || []).length, 3);
   assert.equal(output.match(/class="bar primary"/g).length, 3);
   assert.equal(output.match(/class="bar retail"/g).length, 2);
-  assert.match(output, /0 \/ –.*129 \/ 102.*Befintlig.*CE ofullständig.*76,45 %.*−5.*CE · Beräknad.*CE · Uppskattad/);
+  assert.match(output, /0 \/ –.*129 \/ 102.*Befintlig\*.*76,45 %.*−5.*CE · Beräknad.*CE · Uppskattad/);
+  assert.match(output, /\* CE ofullständig/);
   assert.doesNotMatch(output, /999|height="-|NaN|undefined|class="line gross"/);
   assert.match(output, /class="line average"/);
   const baseline = Number(output.split("<svg ")[2].match(/class="baseline".*?y1="([\d.]+)"/)[1]);
@@ -193,4 +194,54 @@ test("mixed history keeps one source per month, signed stacks and gaps in price 
   history.hass = dashboard({ cost_history: [archived] }, "2026", "en")._hass;
   assert.match(html(history), /Monthly cost.*Grid excl. tax.*Energy tax.*CE · Calculated/);
   assert.doesNotMatch(html(history), /class="bar gross"|class="bar primary"/);
+});
+
+test("price year starts at observed data and never assumes the energy period", () => {
+  for (const period of ["2026", "2026-12", "2026-09"]) {
+    const card = dashboard({ period_start: "2026-12-01", history_start: "2026-09-01",
+      price_history_start: "2026-09-03", price_record_days: 98, price_low_year_sek_kwh: -0.07,
+      price_low_year_time: "2026-10-05 22:00" }, period);
+    click(card, "prices");
+    assert.match(html(card), /Detta år.*Prisdata från 2026-09-03 · 98 dagar.*−0,07 kr\/kWh.*10-05 22:00/);
+    assert.doesNotMatch(html(card), /från 2026-12-01/);
+  }
+  const old = dashboard({ period_start: "2026-12-01" });
+  click(old, "prices");
+  assert.doesNotMatch(html(old), /från 2026-12-01|Prisdata från/);
+});
+
+test("shared history status is compact and fallback never claims CE VAT", () => {
+  const history = new History();
+  history.setConfig({});
+  const months = ["2026-09", "2026-10", "2026-11", "2026-12"];
+  history.hass = dashboard({
+    monthly_history: months.map(month => ({ month, cost_gross_sek: 12, avg_price_gross_sek_kwh: 1.2 })),
+    cost_history: months.map(month => ({ month, status: "incomplete", coverage_percent: 0 })),
+  })._hass;
+  const output = html(history);
+  assert.equal(output.match(/Befintlig · CE ofullständig/g).length, 2);
+  assert.equal(output.match(/Täckning 0 %/g).length, 1);
+  assert.doesNotMatch(output, /CE inkl. moms/);
+  assert.match(output, /dec\. 26 · pågår/);
+});
+
+test("unknown amounts, explicit zero, rates and signed kronor have separate formats", () => {
+  const card = dashboard({ calculated_cost: { status: "incomplete", breakdown: {
+    gross: { items: { markup: -0.5, transfer: 0, retail_fixed: null }, marginal: 0.125 },
+  } } });
+  click(card, "costs");
+  assert.match(html(card), /−0,50 kr.*Fast avgift<\/span><strong>–.*Överföringsavgift.*0,00 kr.*0,125 kr\/kWh/);
+  assert.doesNotMatch(html(card), /Effektavgift|NaN|null/);
+});
+
+test("missing terms are grouped, deduplicated and escaped with individual tariff rows", () => {
+  const card = dashboard({ calculated_cost: { status: "incomplete",
+    missing: ["retail_fixed", "grid", "retail.monthly_fee_sek", "billing.mode", "tax.tax_mode", "unexpected_code"],
+    tariff_versions: ["meter:sensor.very_long_<id>", "billing:2026-09-01"] } });
+  click(card, "quality");
+  const output = html(card);
+  assert.equal(output.match(/Fast elhandelsavgift/g).length, 1);
+  assert.match(output, /Saknade avtalsuppgifter.*Elhandel.*Elnät.*Debiteringsavtal.*Energiskatt.*Övrigt/);
+  assert.match(output, /sensor.very_long_&lt;id&gt;<\/span><\/li><li>.*Debitering.*2026-09-01/);
+  assert.doesNotMatch(output, /unexpected_code|billing\.mode|tax\.tax_mode/);
 });

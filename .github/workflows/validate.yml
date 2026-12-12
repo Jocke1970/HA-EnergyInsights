@@ -95,3 +95,24 @@ jobs:
         run: |
           python -m pip install homeassistant==2026.12.2
           python -m unittest discover -s tests/ha -v
+
+  card-layout:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+      - name: Test card layout in Chrome with simulated HA data
+        run: |
+          python -m pip install playwright==1.56.0
+          python tests/browser/check_layout.py "${{ runner.temp }}/card-screenshots"
+      - name: Save light and dark card previews
+        uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: card-screenshots
+          path: ${{ runner.temp }}/card-screenshots/*.png
+          retention-days: 30

@@ -2,8 +2,8 @@
 
 Home Assistant integration for advanced electricity usage, cost and historical energy insights.
 
-> **Development version** `2026.12.0b3` (unreleased)<br>
-> **HACS beta** `2026.12.0b2`<br>
+> **Development version** `2026.12.0b4` (unreleased)<br>
+> **HACS beta** `2026.12.0b3`<br>
 > **Latest stable:** **2026.10.0 / v2026.10.0**
 
 ## Goal
@@ -47,7 +47,7 @@ The Python integration currently provides:
 - 15-minute coordinator refresh
 - Swedish and English translations
 
-## Optional cost engine in 2026.12.0b3
+## Optional cost engine in 2026.12.0b4
 
 Enable **Cost engine** in setup or reconfiguration to calculate supplier charges, grid charges, energy tax, VAT and the agreed share of costs. Results appear separately under `calculated_cost` on the statistics sensor. By default the card uses your existing gross and net sensors. After opt-in, a complete or estimated result replaces those amounts in the overview. An incomplete result keeps the original costs with a source label and a notice.
 
@@ -91,11 +91,13 @@ The Energy Insights card is bundled with the integration and auto-loaded by Home
 type: custom:energy-insights-card
 ```
 
-The period selector, consumption tile, key figures, price records and version footer remain available. Sections start collapsed by default and keep their state on sensor updates. The card follows Home Assistant's language (Swedish or English) and theme.
+The layout adapts to the width of the card. From 390 px, consumption and cost share a row, and the supplier and grid details appear side by side. Sections start collapsed by default and keep their state on sensor updates. The card follows Home Assistant's language (Swedish or English) and theme.
 
 With the cost engine enabled, **Cost breakdown** shows supplier and grid charges, energy tax, VAT, fixed and variable costs and rates per billed kWh. Switch between inclusive and exclusive VAT inside the breakdown. The overview always uses the VAT-inclusive engine total. A forecast in SEK requires a current-month selection and sufficient data.
 
-**Monthly history** shows consumption, cost and average price. Each month identifies the cost source. A calculated or estimated stack uses VAT-inclusive retail, grid and tax amounts. Scroll horizontally for older months. **Contracts & data quality** shows applied terms, coverage, missing inputs and measurement cutoffs. Edit contracts through the integration's configuration flow.
+**Price records** follow the current calendar month and year in Home Assistant's time zone. The year label shows the first observed price date and the number of days with data. Selecting a different energy period leaves those records unchanged.
+
+**Monthly history** shows consumption, cost and average price. Shared status appears once per chart. Select a month in a chart for details. A calculated or estimated stack uses VAT-inclusive retail, grid and tax amounts. Long charts open at the latest month and retain their scroll positions on sensor updates. **Contracts & data quality** shows applied terms, coverage, missing inputs and measurement cutoffs. Edit contracts through the integration's configuration flow.
 
 The standalone `custom:energy-insights-history-card` remains available for backwards compatibility, but new dashboards should use the main card only. The main card auto-discovers `select.energy_insights_period` and `sensor.energy_insights_statistik`, with fallback support for legacy entity IDs during migration.
 
