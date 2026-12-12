@@ -156,6 +156,8 @@ class LedgerTests(unittest.IsolatedAsyncioTestCase):
                 )
 
             self.assertNotIn("calculated_cost", attributes(legacy))
+            self.assertNotIn("cost_history", attributes(legacy))
+            self.assertIsNone(attributes(legacy)["energy_kwh"])
             self.entry.data["cost_engine"] = True
             coordinator = EnergyInsightsCoordinator(self.hass, self.entry)
             coordinator._costs = self.ledger()
@@ -163,6 +165,9 @@ class LedgerTests(unittest.IsolatedAsyncioTestCase):
             attrs = attributes(coordinator)
             self.assertEqual(attrs["cost_gross_sek"], 111)
             self.assertEqual(attrs["calculated_cost"]["total_sek"], 5.1)
+            self.assertEqual(attrs["cost_history"][0]["total"], 5.1)
+            self.assertEqual(attrs["agreement"]["price_model"], "spot")
+            self.assertEqual(attrs["current_month"], "2026-12")
             json_value = attrs["calculated_cost"]["as_of"]
             self.assertEqual(
                 datetime.fromisoformat(json_value), START + timedelta(minutes=15)
@@ -253,3 +258,77 @@ class LedgerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result["status"], "incomplete")
         self.assertIsNone(result["total_sek"])
         ledger.statistics.assert_not_awaited()
+
+    async def test_month_cache_after_restart_and_ten_years_without_queries(self):
+        ledger = self.ledger()
+        await ledger.async_period(START, END, NOW)
+        row = ledger.records["2026-12-01@0"]
+        # Replicate a synthetic UTC day to exercise grouping and cache invalidation.
+        days = {}
+        stamp = datetime(2017, 1, 1, tzinfo=UTC)
+        while stamp < datetime(2027, 1, 1, tzinfo=UTC):
+            day = stamp.date().isoformat()
+            days[day + "@0"] = dict(row, day=day)
+            stamp += timedelta(days=1)
+        await ledger.store.async_save({"days": days})
+        restarted = self.ledger()
+        await restarted.async_period(START, END, NOW)
+        with patch.object(
+            restarted.store, "async_save", new_callable=AsyncMock
+        ) as save:
+            first = await restarted.async_months(NOW, "2017-01")
+            self.assertEqual(len(first), 120)
+            self.assertEqual(first[13]["total"], 13708.8)
+            self.assertEqual(first[37]["total"], 14198.4)
+            for _ in range(20):
+                self.assertIs(first, await restarted.async_months(NOW, "2017-01"))
+            self.entry.data["cost_revisions"] = {"2026-12": 1}
+            updated = await restarted.async_months(NOW, "2017-01")
+            self.assertNotIn(first[-1], updated)
+            save.assert_not_awaited()
+        restarted.statistics.assert_not_awaited()
+        self.assertIn(
+            "cost_history", EnergyInsightsStatisticsSensor._unrecorded_attributes
+        )
+
+    async def test_open_month_is_transient_and_uses_same_cutoff(self):
+        ledger = self.ledger()
+        now = START + timedelta(minutes=20)
+        data = await ledger.async_period(START, now, now)
+        months = await ledger.async_months(now, "2026-12")
+        self.assertEqual(months[0]["total"], data["total_sek"])
+        self.assertEqual(months[0]["average"], data["average_sek_kwh"])
+        self.assertFalse(ledger.records)
+        self.assertEqual(ledger.statistics.await_count, 2)
+
+    async def test_unavailable_month_summary_preserves_meter_and_period(self):
+        self.entry.data["current_month_energy"] = "sensor.month"
+        self.hass.states.async_set("sensor.month", "0")
+        with (
+            patch(
+                "homeassistant.util.dt.now", return_value=START + timedelta(minutes=20)
+            ),
+            patch.object(
+                EnergyInsightsCoordinator,
+                "_statistics",
+                new_callable=AsyncMock,
+                return_value={},
+            ),
+            self.assertLogs(
+                "custom_components.energy_insights.coordinator", level="ERROR"
+            ),
+        ):
+            coordinator = EnergyInsightsCoordinator(self.hass, self.entry)
+            coordinator._costs = self.ledger()
+            coordinator._costs.async_months = AsyncMock(
+                side_effect=ValueError("Invalid archive")
+            )
+            data = await coordinator._async_update_data()
+        self.assertEqual(data.energy_kwh, 0)
+        self.assertEqual(
+            data.energy_as_of,
+            self.hass.states.get("sensor.month").last_updated.isoformat(),
+        )
+        self.assertIsNone(data.cost_history)
+        self.assertTrue(data.calculated_cost["history_error"])
+        self.assertEqual(data.calculated_cost["total_sek"], 5.1)

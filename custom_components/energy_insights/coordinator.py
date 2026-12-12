@@ -18,6 +18,7 @@ from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
 from homeassistant.util import dt as dt_util
 
 from .const import (
+    CONF_CONTRACT_HISTORY,
     CONF_COST_ENGINE,
     CONF_COST_GROSS_TOTAL,
     CONF_COST_NET_TOTAL,
@@ -33,7 +34,9 @@ from .const import (
     DOMAIN,
     UPDATE_INTERVAL,
 )
+from .contracts import ContractHistory
 from .cost_history import CostHistory
+from .dashboard import contract_details
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -92,7 +95,7 @@ class EnergyInsightsData:
     period: str
     period_start: datetime
     period_end: datetime
-    energy_kwh: float
+    energy_kwh: float | None
     cost_gross: float | None
     cost_net: float | None
     average_price_gross: float | None
@@ -132,6 +135,10 @@ class EnergyInsightsData:
     net_cost_month_rows: int
     monthly_history: list[dict[str, Any]]
     calculated_cost: dict[str, Any] | None = None
+    cost_history: list[dict[str, Any]] | None = None
+    agreement: dict[str, Any] | None = None
+    current_month: str | None = None
+    energy_as_of: str | None = None
 
 
 def _history_start(value: str) -> datetime:
@@ -929,8 +936,6 @@ class EnergyInsightsCoordinator(DataUpdateCoordinator[EnergyInsightsData]):
         energy = current_month_energy if is_current_month else None
         if energy is None:
             energy = _sum_changes(month_stats, energy_id, start_ts, end_ts)
-        if energy is None:
-            energy = 0.0
 
         cost_gross = current_month_cost_gross if is_current_month else None
         if cost_gross is None:
@@ -1061,20 +1066,51 @@ class EnergyInsightsCoordinator(DataUpdateCoordinator[EnergyInsightsData]):
             forecast_month_kwh = average_day * days_in_month
 
         average_price_gross = (
-            cost_gross / energy if cost_gross is not None and energy > 0 else None
+            cost_gross / energy
+            if cost_gross is not None and energy is not None and energy > 0
+            else None
         )
         average_price_net = (
-            cost_net / energy if cost_net is not None and energy > 0 else None
+            cost_net / energy
+            if cost_net is not None and energy is not None and energy > 0
+            else None
         )
 
         if self._costs and end < dt_util.as_utc(today_start_local):
             await self._costs.async_capture_yesterday(now)
 
+        agreement = None
+        if CONF_CONTRACT_HISTORY in self.config_entry.data:
+            try:
+                contracts = ContractHistory.from_dict(
+                    self.config_entry.data[CONF_CONTRACT_HISTORY]
+                )
+                last_day = dt_util.as_local(end - timedelta(microseconds=1)).date()
+                agreement = contract_details(contracts, last_day)
+            except ValueError:
+                _LOGGER.warning("Unable to read dated contract information")
+        cost = months = None
+        if self._costs:
+            cost = await self._costs.async_period(start, end, now)
+            if "cost_history_unavailable" not in cost.get("issues", ()):
+                try:
+                    months = await self._costs.async_months(
+                        now, self.history_start.strftime("%Y-%m")
+                    )
+                except Exception:
+                    _LOGGER.exception("Unable to summarize saved months")
+                    cost["history_error"] = True
+        live = (
+            self.hass.states.get(self.config_entry.data[CONF_CURRENT_MONTH_ENERGY])
+            if is_current_month and current_month_energy is not None
+            else None
+        )
+
         return EnergyInsightsData(
             period=self.selected_period,
             period_start=start,
             period_end=end,
-            energy_kwh=round(energy, 3),
+            energy_kwh=round(energy, 3) if energy is not None else None,
             cost_gross=round(cost_gross, 2) if cost_gross is not None else None,
             cost_net=round(cost_net, 2) if cost_net is not None else None,
             average_price_gross=(
@@ -1151,7 +1187,9 @@ class EnergyInsightsCoordinator(DataUpdateCoordinator[EnergyInsightsData]):
                 else 0
             ),
             monthly_history=monthly_history,
-            calculated_cost=(
-                await self._costs.async_period(start, end, now) if self._costs else None
-            ),
+            calculated_cost=cost,
+            cost_history=months,
+            agreement=agreement,
+            current_month=current_month_key,
+            energy_as_of=live.last_updated.isoformat() if live else None,
         )

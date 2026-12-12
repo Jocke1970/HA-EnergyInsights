@@ -15,6 +15,7 @@ from .const import CONF_CONTRACT_HISTORY, CONF_COST_REVISIONS, CONF_ENERGY_TOTAL
 from .contracts import ContractHistory, PriceModel, active_on
 from .cost_engine import bounds, calculate_day, month_fees, summarize
 from .cost_intervals import preferred_intervals, price_factor, recorder_intervals
+from .dashboard import archived_months, month_summary
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -106,6 +107,32 @@ class CostHistory:
         self.records = None
         self.last_month = None
         self.last_capture = None
+        self._archive_key = None
+        self._archive_records = None
+        self._archive = []
+        self._current = None
+
+    async def async_months(self, now, history_start):
+        """Return monthly presentation data without reading Recorder or writing storage."""
+        month = now.strftime("%Y-%m")
+        revisions = self.entry.data.get(CONF_COST_REVISIONS, {})
+        key = (month, history_start, str(now.tzinfo), tuple(sorted(revisions.items())))
+        if self.records is not None and (
+            self._archive_key != key or self._archive_records is not self.records
+        ):
+            self._archive = await self.hass.async_add_executor_job(
+                archived_months,
+                self.records,
+                revisions,
+                now.tzinfo,
+                month,
+                history_start,
+            )
+            self._archive_key = key
+            self._archive_records = self.records
+        if self._current and self._current["month"] == month:
+            return [*self._archive, self._current]
+        return self._archive
 
     async def _units(self, sources):
         metadata = await get_instance(self.hass).async_add_executor_job(
@@ -171,6 +198,7 @@ class CostHistory:
             }
 
     async def _period(self, start, end, now):
+        self._current = None
         config = self.entry.data
         history = (
             ContractHistory.from_dict(config[CONF_CONTRACT_HISTORY])
@@ -264,6 +292,13 @@ class CostHistory:
             and selected[-1]["closed"]
         ):
             result["full_month_fixed_gross_sek"] = result["fixed_gross_sek"]
+        # Include today's transient increment only when this query covers MTD.
+        first_of_month = today.replace(day=1)
+        if last >= first_of_month and first <= first_of_month:
+            month_start = bounds(first_of_month, tz)[0]
+            self._current = month_summary(
+                month_key, selected[-last.day :], last.day, cutoff - month_start
+            )
         result["as_of"] = datetime.fromtimestamp(cutoff, tz).isoformat()
         result["finalized_days"] = sum(row["finalized"] for row in selected)
         result["revisions"] = {

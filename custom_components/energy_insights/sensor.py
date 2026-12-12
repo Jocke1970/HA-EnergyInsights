@@ -41,6 +41,8 @@ class EnergyInsightsStatisticsSensor(
 ):
     """Expose calculated statistics for the selected period."""
 
+    # Already persisted in the CE store. Do not copy the growing series to Recorder.
+    _unrecorded_attributes = frozenset({"cost_history"})
     _attr_has_entity_name = True
     _attr_translation_key = "statistics"
     _attr_icon = "mdi:chart-box-outline"
@@ -89,6 +91,11 @@ class EnergyInsightsStatisticsSensor(
                 if data.calculated_cost is not None
                 else {}
             ),
+            **({"cost_history": data.cost_history} if data.cost_history is not None else {}),
+            **({"agreement": data.agreement} if data.agreement else {}),
+            "current_month": data.current_month,
+            "energy_kwh": data.energy_kwh,
+            "energy_as_of": data.energy_as_of,
             "period": data.period,
             "period_start": data.period_start.isoformat(),
             "period_end": data.period_end.isoformat(),

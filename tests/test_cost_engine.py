@@ -18,6 +18,7 @@ sys.modules[package.__name__] = package
 
 from ei_backend import contracts as c
 from ei_backend import cost_engine as engine
+from ei_backend import dashboard
 from ei_backend.cost_intervals import (
     Interval,
     preferred_intervals,
@@ -339,3 +340,103 @@ class IntervalTests(unittest.TestCase):
         self.assertEqual(missing["coverage_percent"], 50)
         self.assertIsNone(missing["total_sek"])
         self.assertIn("price_gap", missing["issues"])
+
+
+class DashboardTests(unittest.TestCase):
+    def test_signed_cent_reconciliation_for_both_vat_bases(self):
+        for supply in ("-35.008", "-1.005", "-0.013", "0", "0.007", "1.005", "12.123"):
+            row = dayrow()
+            row["net"].update(
+                supply=supply,
+                markup="-0.125",
+                grid_fixed="0.015",
+                retail_fixed="0.015",
+                tax="0.015",
+                transfer="0.015",
+            )
+            data = engine.summarize([row])
+            for basis, factor in (("net", D(1)), ("gross", D("1.25"))):
+                view = data["breakdown"][basis]
+
+                def money(key, view=view):
+                    return D(str(view[key]))
+
+                expected = sum(map(D, row["net"].values())) * factor
+                self.assertEqual(
+                    money("total"),
+                    expected.quantize(D(".01"), rounding="ROUND_HALF_UP"),
+                )
+                amounts = {key: D(str(v)) for key, v in view["items"].items()}
+                self.assertEqual(sum(amounts.values()), money("total"))
+                self.assertEqual(money("fixed") + money("variable"), money("total"))
+                self.assertEqual(
+                    money("retail") + money("grid_with_tax"), money("total")
+                )
+                self.assertEqual(money("grid_with_tax"), money("grid") + amounts["tax"])
+                self.assertEqual(amounts["demand"], 0)
+                self.assertLess(amounts["markup"], 0)
+            self.assertEqual(
+                D(str(data["breakdown"]["net"]["total"])) + D(str(data["vat_sek"])),
+                D(str(data["total_sek"])),
+            )
+
+    def test_partial_and_zero_billing(self):
+        history = replace(BASE, grid=(replace(GRID, transfer_sek_kwh=None),))
+        partial = result(history)
+        for basis in ("gross", "net"):
+            view = partial["breakdown"][basis]
+            self.assertIsNone(view["total"])
+            self.assertIsNone(view["grid_with_tax"])
+            self.assertIsNone(view["items"]["transfer"])
+            self.assertIsNotNone(view["retail"])
+            zero = result(kwh=0)["breakdown"][basis]
+            self.assertEqual(zero["variable"], 0)
+            self.assertIsNone(zero["average"])
+            self.assertIsNone(zero["marginal"])
+        self.assertIsNone(partial["vat_sek"])
+        self.assertEqual(result()["breakdown"]["net"]["marginal"], 1.66)
+
+    def test_active_revision_only_and_full_local_month_across_dst(self):
+        for start in [date(2027, 3, 1), date(2027, 10, 1)]:
+            month = start.isoformat()[:7]
+            records = {}
+            for offset in range(31):
+                day = start + timedelta(days=offset)
+                records[f"{day}@0"] = dayrow(day=day)
+                records[f"{day}@1"] = dayrow(day=day, kwh=1)
+
+            def summary(rev, records=records, month=month):
+                return dashboard.archived_months(
+                    records, {month: rev}, TZ, "2027-12", month
+                )[0]
+
+            current = summary(1)
+            self.assertEqual(current["status"], "calculated")
+            self.assertEqual(current["coverage_percent"], 100)
+            self.assertGreater(summary(0)["total"], current["total"])
+            self.assertAlmostEqual(
+                current["retail"] + current["grid"] + current["tax"], current["total"]
+            )
+            records[f"{start}@1"]["estimates"] = ["spot_interval"]
+            self.assertEqual(summary(1)["status"], "estimated")
+            records.pop(f"{start}@1")
+            self.assertEqual(summary(1)["status"], "incomplete")
+            self.assertLess(summary(1)["energy_coverage_percent"], 100)
+            self.assertNotIn("total", summary(1))
+            self.assertEqual(
+                dashboard.archived_months(records, {}, TZ, month, month), []
+            )
+
+    def test_metadata_uses_selected_day(self):
+        future = replace(
+            RETAIL, effective_from=DAY + timedelta(days=14), provider="Next"
+        )
+        history = replace(BASE, retail=(RETAIL, future))
+        self.assertIsNone(dashboard.contract_details(history, DAY)["retail_provider"])
+        self.assertEqual(
+            dashboard.contract_details(history, future.effective_from)[
+                "retail_provider"
+            ],
+            "Next",
+        )
+        self.assertIsNone(dashboard.contract_details(history, DAY - timedelta(days=1)))

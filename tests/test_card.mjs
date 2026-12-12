@@ -54,3 +54,143 @@ test("prefer configured IDs and leave unrelated IDs alone", () => {
   for (const id of Object.keys(card._hass.states)) assert.equal(card._entity(id).entity_id, id);
   assert.equal(card._entity("sensor.custom"), undefined);
 });
+
+const gross = {
+  total: 25.25, retail: -2, grid: 25, grid_with_tax: 27.25, fixed: 20, variable: 5.25,
+  average: 2.525, marginal: 0.525,
+  items: { supply: -10, markup: -2, retail_fixed: 10, transfer: 15, grid_fixed: 10, tax: 2.25, demand: 0 },
+};
+const net = {
+  total: 20.2, retail: -1.6, grid: 20, grid_with_tax: 21.8, fixed: 16, variable: 4.2,
+  average: 2.02, marginal: 0.42,
+  items: { supply: -8, markup: -1.6, retail_fixed: 8, transfer: 12, grid_fixed: 8, tax: 1.8, demand: 0 },
+};
+const ce = {
+  status: "calculated", total_sek: gross.total, vat_sek: 5.05, average_sek_kwh: gross.average,
+  breakdown: { gross, net }, forecast_month_sek: 401.4,
+};
+function dashboard(attrs = {}, period = "2026-12", language = "sv", card = new Card()) {
+  if (!card._config) card.setConfig({});
+  const data = states(canonical);
+  data[canonical.period_entity].state = period;
+  data[canonical.statistics_entity].attributes = {
+    period, current_month: "2026-12", cost_gross_sek: 901, cost_net_sek: 720.8,
+    recorder_status: "ok", energy_kwh: 12, ...attrs,
+  };
+  card.hass = { language, states: data, config: { time_zone: "Europe/Stockholm" } };
+  return card;
+}
+function click(card, section, basis) {
+  const dataset = basis ? { action: "vat", basis } : { action: "toggle-section", section };
+  card._handleClick({ target: { closest: () => ({ dataset }) } });
+}
+const html = card => card.shadowRoot.innerHTML.split("</style>").pop();
+
+test("opt-out and older backend preserve the gross/net panel and aliases", () => {
+  const card = dashboard();
+  assert.match(html(card), /Brutto.*901.*Netto.*720,8/);
+  assert.doesNotMatch(html(card), /Befintlig kostnadskälla|Kostnadsspecifikation|Månadsprognos/);
+  assert.match(html(card), /Cost Engine · Avstängd/);
+  assert.equal(card._unit(0), "0 kr");
+  for (const value of [null, undefined, " ", "unknown", false]) assert.equal(card._unit(value), "–");
+});
+
+test("incomplete or absent CE total falls back without inventing costs", () => {
+  for (const cost of [{ status: "incomplete", total_sek: 148 }, { status: "calculated", total_sek: null }, {}]) {
+    const card = dashboard({ calculated_cost: cost, cost_net_sek: null });
+    assert.match(html(card), /Befintlig kostnadskälla.*901.*Netto.*– <small>kr.*saknar avtalsuppgifter/);
+    click(card, "costs");
+    assert.doesNotMatch(html(card), /0 <small>kr|NaN|undefined|148|Månadsprognos/);
+  }
+});
+
+test("CE calculated, estimated and explicit zero use only the selected backend total", () => {
+  for (const [status, label] of [["estimated", "Uppskattad"], ["calculated", "Beräknad"]]) {
+    const card = dashboard({ calculated_cost: { ...ce, status } });
+    assert.match(html(card), new RegExp(label + " · inkl. moms.*25,25.*2,525 kr/kWh.*Månadsprognos.*401,4 kr"));
+    assert.match(html(card), /Elhandel.*−2 kr.*Elnät inkl. skatt.*27,25 kr/);
+    assert.doesNotMatch(html(card), /901|720,8|Befintlig/);
+  }
+  const zero = dashboard({ calculated_cost: { status: "calculated", total_sek: 0 } });
+  assert.match(html(zero), /Beräknad.*>0<small>kr/);
+  assert.doesNotMatch(html(zero), /901|Månadsprognos/);
+});
+
+test("monthly projection is hidden outside the current HA month and while switching periods", () => {
+  for (const period of ["2026-11", "2026", "2025"]) {
+    const card = dashboard({ calculated_cost: ce, forecast_month_kwh: 999 }, period);
+    assert.doesNotMatch(html(card), /prognos|401,4|999/i);
+    assert.match(html(card), /25,25/);
+  }
+  const switching = dashboard({ period: "2026-12", calculated_cost: ce }, "2026-11");
+  assert.doesNotMatch(html(switching), /25,25|401,4|901/);
+});
+
+test("all accordions and the VAT choice survive HA updates, including discounts", () => {
+  const card = dashboard({ calculated_cost: ce });
+  const sections = ["costs", "stats", "prices", "history", "quality"];
+  assert.deepEqual([...html(card).matchAll(/data-section="(.*?)" aria-expanded="false"/g)].map(m => m[1]), sections);
+  for (const section of sections) click(card, section);
+  assert.match(html(card), /−10 kr.*−2 kr.*Delsumma.*Effektavgift.*0 kr.*27,25 kr.*25,25 kr.*Varav moms.*5,05 kr/);
+  click(card, null, "net");
+  dashboard({ calculated_cost: ce, energy_kwh: 18.1 }, "2026-12", "sv", card);
+  assert.equal(html(card).match(/aria-expanded="true"/g).length, 5);
+  assert.match(html(card), /18,1.*data-basis="net" aria-pressed="true".*−8 kr.*−1,6 kr.*21,8 kr.*20,2 kr.*5,05 kr.*16 kr.*4,2 kr.*2,02 kr\/kWh.*0,42 kr\/kWh/);
+  click(card, null, "gross");
+  assert.match(html(card), /Varav moms/);
+});
+
+test("quality translates provenance, escapes supplier names and separates meter readings", () => {
+  const attrs = {
+    agreement: { retail_provider: "<script>", price_model: "monthly_variable", billing_mode: "submeter", fuse_ampere: 16 },
+    calculated_cost: {
+      status: "incomplete", missing: ["retail.vat_basis", "tax.rate.2028"], issues: ["energy_gap"],
+      estimates: ["preliminary_monthly_price"], measured_kwh: 11.8, billed_kwh: 0, energy_coverage_percent: 99.94,
+      tariff_versions: ["tax_rate:standard:2026:0.360"], as_of: "2026-12-01T10:15:00Z",
+    },
+    period_end: "2026-12-01T10:23:00Z",
+  };
+  const card = dashboard(attrs);
+  click(card, "quality");
+  assert.match(html(card), /&lt;script&gt;.*Rörligt månadspris.*16 A.*Undermätning.*12 kWh.*11:23.*11:15.*11,8 kWh.*0 kWh.*99,94 %/);
+  assert.match(html(card), /Momsgrund för elhandel.*Energiskatt 2028.*Luckor i mätvärden.*Preliminärt månadspris.*Ordinarie.*0,36 kr\/kWh/);
+  dashboard(attrs, "2026-12", "en", card);
+  assert.match(html(card), /Legacy cost source.*Contracts &amp; data quality.*Submeter.*Retail VAT basis.*Missing meter readings.*Preliminary monthly price/);
+  assert.doesNotMatch(html(card), /<script>|energy_gap|preliminary_monthly_price|retail.vat_basis/);
+});
+
+test("mixed history keeps one source per month, signed stacks and gaps in price lines", () => {
+  const history = new History();
+  history.setConfig({});
+  const archived = {
+    month: "2026-10", status: "calculated", total: -5, average: -0.5,
+    retail: -12, grid: 3, tax: 4, coverage_percent: 100,
+  };
+  const attrs = {
+    monthly_history: [
+      { month: "2026-07", energy_kwh: 0, cost_gross_sek: 0, cost_net_sek: null, avg_price_gross_sek_kwh: 2 },
+      { month: "2026-08", energy_kwh: null, cost_gross_sek: null },
+      { month: "2026-09", energy_kwh: 10, cost_gross_sek: 129, cost_net_sek: 102, avg_price_gross_sek_kwh: 1.2 },
+      { month: "2026-10", energy_kwh: 10, cost_gross_sek: 9999, avg_price_gross_sek_kwh: 999 },
+    ],
+    cost_history: [
+      { month: "2026-09", status: "incomplete", total: null, coverage_percent: 76.45 },
+      archived, { ...archived, month: "2026-11", status: "estimated" },
+      { ...archived, month: "2026-12", status: "incomplete", total: null, average: null },
+    ],
+  };
+  history.hass = dashboard(attrs)._hass;
+  const output = html(history);
+  assert.equal((output.match(/<svg /g) || []).length, 3);
+  assert.equal(output.match(/class="bar primary"/g).length, 3);
+  assert.equal(output.match(/class="bar retail"/g).length, 2);
+  assert.match(output, /0 \/ –.*129 \/ 102.*Befintlig.*CE ofullständig.*76,45 %.*−5.*CE · Beräknad.*CE · Uppskattad/);
+  assert.doesNotMatch(output, /999|height="-|NaN|undefined|class="line gross"/);
+  assert.match(output, /class="line average"/);
+  const baseline = Number(output.split("<svg ")[2].match(/class="baseline".*?y1="([\d.]+)"/)[1]);
+  const top = Number(output.match(/class="bar retail".*? y="([\d.]+)"/)[1]);
+  assert.equal(top, baseline);
+  history.hass = dashboard({ cost_history: [archived] }, "2026", "en")._hass;
+  assert.match(html(history), /Monthly cost.*Grid excl. tax.*Energy tax.*CE · Calculated/);
+  assert.doesNotMatch(html(history), /class="bar gross"|class="bar primary"/);
+});

@@ -1,8 +1,8 @@
-# Electricity costs in 2026.12.0b2
+# Electricity costs in 2026.12.0b3
 
 ## Enabling the calculation
 
-Use **Reconfigure → Enable cost engine**. The switch is off for both new and existing entries until explicitly enabled. Selecting a contract section alone never enables the calculation. The existing card and external sensor attributes continue to work independently. To inspect the calculation, open Developer Tools → States and expand `calculated_cost` on `sensor.energy_insights_statistik`. The period selector controls the month or year.
+Use **Reconfigure → Enable cost engine**. The switch is off for both new and existing entries until explicitly enabled. Selecting a contract section alone never enables the calculation. The dashboard uses calculated or estimated totals when enabled and retains the external sources for fallback. To inspect the calculation, open Developer Tools → States and expand `calculated_cost` on `sensor.energy_insights_statistik`. The period selector controls the month or year.
 
 Select the relevant sections in **Add contract terms**. Each record is a complete snapshot effective from a local date, including that day. Unfilled values remain unknown. Enter zero explicitly when there is no fee or markup. Terms can be added later. Missing terms produce an incomplete result. A provider name and fuse rating are optional metadata.
 
@@ -30,7 +30,7 @@ All table amounts exclude VAT. The reduction applies only to eligible consumers 
 
 ## Source inventory and measurement
 
-| Existing input | How the legacy backend uses it | Use in b2 calculations |
+| Existing input | How the legacy backend uses it | Use in CE calculations |
 |---|---|---|
 | Cumulative energy | Recorder monthly and daily changes | Adjacent Recorder sums converted to kWh |
 | Power | Peak demand display | None |
@@ -47,7 +47,7 @@ A spot sensor must report SEK, kr or öre per Wh, kWh or MWh. Matching uses the 
 
 ## Amounts and quality
 
-All calculation amounts are Decimal. VAT-inclusive inputs are divided by 1.25. Apply household VAT of 25% once to the net sum including energy tax. Round only for sensor output. Retail and grid subtotals exclude tax and VAT. The fixed and variable breakdown is an alternative grouping of the same charges.
+All calculation amounts are Decimal. VAT-inclusive inputs are divided by 1.25. Apply household VAT of 25% once to the net sum including energy tax. Round only for sensor output. The original net retail and grid subtotals exclude tax and VAT. The fixed and variable breakdown is an alternative grouping of the same charges.
 
 Fixed fees accrue once for each local calendar day included, including an in-progress day, divided by that month's actual length. A mid-month change applies the corresponding daily rate on each side. The provisional forecast multiplies average variable cost for completed days by the number of days in the month and adds scheduled full-month fixed payments once. It does not predict future spot prices or future consumption changes.
 
@@ -63,6 +63,22 @@ Fixed fees accrue once for each local calendar day included, including an in-pro
 | `issues`, `missing`, `estimates`, `monthly_rate_status` | Measurement gaps, missing terms, estimate reasons and monthly price provenance |
 | `tariff_versions`, `finalized_days`, `revisions` | Applied start dates, rate and source references, immutable days and correction revisions |
 | `forecast_month_sek`, `forecast_status`, `forecast_completed_days` | Provisional current-month projection and sample size |
+
+## Dashboard data contract
+
+The overview uses `total_sek` only with a finite amount and `calculated` or `estimated` status. Missing engine attributes preserve the original panel. Incomplete inputs keep the external source label and suppress the CE total. The backend's `current_month` (HA local YYYY-MM) gates monthly forecasts. The card waits for the selected period to match the statistics before presenting a new result.
+
+`calculated_cost.breakdown.gross` and `.net` have identical structure. Each contains `items` (supply, markup, retail_fixed, transfer, grid_fixed, tax, demand), `retail`, `grid`, `grid_with_tax`, `fixed`, `variable`, `total`, `average` and `marginal`. Amounts are SEK, rates are SEK per billed kWh. The overview and specification use grid including tax. The chart uses grid excluding tax plus a separate tax segment. The demand item covers explicit terms only.
+
+For each basis Python rounds the full Decimal total to öre using half-up rounding. It distributes residual öre to items by signed rounding error and derives subtotals from those items. This keeps both groupings additive for negative prices and discounts. Display VAT equals rounded gross minus rounded net. Rates use unrounded amounts. Daily records remain unchanged. A missing component leaves its subtotal unknown. A known zero remains visible.
+
+`agreement` describes configured terms on the last local day of the selected period. Applied tariff versions in the result identify actual historical inputs, including earlier changes. `energy_kwh` is the consumption tile, `energy_as_of` is the last live override update when available, and `period_end` is the exclusive query boundary. That boundary does not guarantee a reading at that instant. Compare these with CE `measured_kwh`, `billed_kwh` and `as_of` when investigating differences.
+
+### Monthly charts and performance
+
+The independent `cost_history` series is joined by month with the original `monthly_history`. CE rows contain status and energy and cost coverage. Complete and estimated rows include VAT-inclusive `retail`, `grid`, `tax`, `total` and `average`. Missing calendar days reduce coverage and withhold the CE total, including on 23/25-hour days. The charts use one cost source per month, keep the consumption series independent and break price lines at gaps or source changes. The JavaScript only scales the signed stacks for drawing.
+
+Only saved closed days in the active revision contribute to previous months. Selecting the current month or year also supplies a transient month-to-date row through the same cutoff. A different selection omits that transient row. No bulk backfill runs when opening the graphs. Select a historical period to populate it from available statistics. Summaries are cached in memory by ledger snapshot, month, history start, time zone and revisions. The first aggregation runs in an executor. The new series is excluded from Recorder storage. No new Store format or Recorder query is required.
 
 ## Storage and corrections
 

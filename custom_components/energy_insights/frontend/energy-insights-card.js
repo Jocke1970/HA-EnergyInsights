@@ -1,4 +1,4 @@
-const ENERGY_INSIGHTS_CARD_VERSION = "2026.12.0b2";
+const ENERGY_INSIGHTS_CARD_VERSION = "2026.12.0b3";
 
 // A dashboard may still use the old IDs after a registry migration, or vice versa.
 const ENERGY_INSIGHTS_ALIASES = {
@@ -12,14 +12,140 @@ function energyInsightsEntity(hass, entityId) {
   return hass?.states?.[entityId] ?? hass?.states?.[ENERGY_INSIGHTS_ALIASES[entityId]];
 }
 
-class EnergyInsightsCard extends HTMLElement {
+const EI_LABELS = {
+  off: ["Avstängd", "Off"],
+  incomplete: ["Ofullständigt underlag", "Incomplete data"],
+  estimated: ["Uppskattad", "Estimated"],
+  calculated: ["Beräknad", "Calculated"],
+  ok: ["OK", "OK"],
+  error: ["Recorder-fel", "Recorder error"],
+  waiting: ["Väntar på data", "Waiting for data"],
+  direct: ["Direktavtal", "Direct"],
+  submeter: ["Undermätning", "Submeter"],
+  spot: ["Spotpris", "Spot"],
+  fixed: ["Fast pris", "Fixed price"],
+  monthly_variable: ["Rörligt månadspris", "Variable monthly price"],
+  preliminary: ["Preliminärt", "Preliminary"],
+  invoiced: ["Fakturerat", "Invoiced"],
+  standard: ["Ordinarie", "Standard"],
+  regional: ["Regional nedsättning", "Regional reduction"],
+  manual: ["Manuell", "Manual"],
+  retail: ["Elhandel", "Retail"],
+  grid: ["Elnät", "Grid"],
+  billing: ["Debitering", "Billing"],
+  tax: ["Energiskatt", "Energy tax"],
+  monthly: ["Månadspris", "Monthly price"],
+  meter: ["Elmätare", "Meter"],
+  spot_source: ["Spotpriskälla", "Spot price source"],
+  demand: ["Effektavgift", "Demand charge"],
+  retail_fixed: ["Fast elhandelsavgift", "Fixed retail fee"],
+  grid_fixed: ["Fast elnätsavgift", "Fixed grid fee"],
+  "billing.mode": ["Debiteringsform", "Billing method"],
+  "billing.measured_energy_share_percent": ["Debiterad energiandel", "Billed energy share"],
+  "billing.retail_fixed": ["Andel av elhandelsavgiften", "Retail fee share"],
+  "billing.grid_fixed": ["Andel av elnätsavgiften", "Grid fee share"],
+  "retail.vat_basis": ["Momsgrund för elhandel", "Retail VAT basis"],
+  "grid.vat_basis": ["Momsgrund för elnät", "Grid VAT basis"],
+  "grid.transfer_sek_kwh": ["Överföringsavgift", "Transfer fee"],
+  "retail.markup_sek_kwh": ["Påslag eller rabatt", "Markup or discount"],
+  "retail.fixed_price_sek_kwh": ["Fast elpris", "Fixed energy price"],
+  "retail.price_model": ["Prismodell", "Price model"],
+  "retail.price_entity": ["Prissensor", "Price sensor"],
+  "tax.tax_mode": ["Skatteval", "Energy tax setting"],
+  energy_gap: ["Luckor i mätvärden", "Missing meter readings"],
+  price_gap: ["Luckor i prisdata", "Missing prices"],
+  energy_unit: ["Okänd energienhet", "Unknown energy unit"],
+  price_unit: ["Okänd prisenhet", "Unknown price unit"],
+  waiting_for_recorder: ["Väntar på Recorder", "Waiting for Recorder"],
+  cost_history_unavailable: ["Kostnadshistorik saknas", "Cost history unavailable"],
+  spot_interval: ["Grova prisintervall", "Coarse spot intervals"],
+  energy_split: ["Fördelad förbrukning", "Consumption split across intervals"],
+  preliminary_monthly_price: ["Preliminärt månadspris", "Preliminary monthly price"],
+};
+
+class EnergyInsightsElement extends HTMLElement {
+  get _locale() {
+    const lang = this._hass?.locale?.language || this._hass?.language || "sv";
+    return lang.startsWith("sv") ? "sv-SE" : "en-GB";
+  }
+
+  _t(sv, en) {
+    return this._locale === "sv-SE" ? sv : en;
+  }
+
+  _label(key) {
+    if (/^tax\.rate\.\d{4}$/.test(key)) return this._label("tax") + " " + key.slice(-4);
+    const alias = { "monthly.rate": "monthly", "grid.monthly_fee_sek": "grid_fixed",
+      "retail.monthly_fee_sek": "retail_fixed" };
+    const pair = EI_LABELS[alias[key] || key];
+    return Array.isArray(pair) ? this._t(...pair) : this._t("Okänd", "Unknown");
+  }
+
+  _valid(value) {
+    return Number.isFinite(this._number(value));
+  }
+
+  _unit(value, unit = "kr", decimals = 2) {
+    return this._valid(value) ? this._formatNumber(value, decimals) + " " + unit : "–";
+  }
+
+  _usable(cost, value) {
+    return ["calculated", "estimated"].includes(cost?.status) && this._valid(value);
+  }
+
+  _months(attrs) {
+    const months = new Map();
+    for (const [source, data] of [["legacy", attrs.monthly_history], ["ce", attrs.cost_history]]) {
+      for (const row of Array.isArray(data) ? data : []) {
+        if (!/^\d{4}-(0[1-9]|1[012])$/.test(row?.month)) continue;
+        months.set(row.month, { month: row.month, ...months.get(row.month), [source]: row });
+      }
+    }
+    return [...months.values()].sort((a, b) => a.month.localeCompare(b.month));
+  }
+
+  _currentMonth(attrs) {
+    if (attrs.current_month) return attrs.current_month;
+    return new Date().toLocaleDateString("sv-SE", {
+      year: "numeric", month: "2-digit", timeZone: this._hass?.config?.time_zone,
+    });
+  }
+
+  _escape(value) {
+    return String(value ?? "")
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;")
+      .replace(/'/g, "&#039;");
+  }
+
+  _number(value) {
+    if (typeof value !== "number" && (typeof value !== "string" || !value.trim())) return NaN;
+    const number = Number(value);
+    return Number.isFinite(number) ? number : NaN;
+  }
+
+  _formatNumber(value, decimals = 2) {
+    const number = this._number(value);
+    if (!Number.isFinite(number)) return "–";
+    this._formats ??= {};
+    const key = this._locale + decimals;
+    this._formats[key] ??= new Intl.NumberFormat(this._locale, { maximumFractionDigits: decimals });
+    return this._formats[key].format(number);
+  }
+
+}
+
+class EnergyInsightsCard extends EnergyInsightsElement {
   constructor() {
     super();
     this.attachShadow({ mode: "open" });
     this._config = null;
     this._hass = null;
     this._signature = "";
-    this._expanded = { stats: false, prices: false, history: false };
+    this._basis = "gross";
+    this._expanded = { costs: false, quality: false, stats: false, prices: false, history: false };
     this.shadowRoot.addEventListener("click", (event) => this._handleClick(event));
     this.shadowRoot.addEventListener("change", (event) => this._handleChange(event));
   }
@@ -37,6 +163,8 @@ class EnergyInsightsCard extends HTMLElement {
       ...config,
     };
     this._expanded = {
+      costs: false,
+      quality: false,
       stats: Boolean(this._config.stats_expanded),
       prices: Boolean(this._config.price_records_expanded),
       history: Boolean(this._config.history_expanded),
@@ -66,7 +194,9 @@ class EnergyInsightsCard extends HTMLElement {
   }
 
   getCardSize() {
-    let size = 5;
+    let size = 6;
+    if (this._expanded?.costs) size += 8;
+    if (this._expanded?.quality) size += 7;
     if (this._expanded?.stats) size += 3;
     if (this._config?.show_price_records !== false && this._expanded?.prices) size += 4;
     if (this._expanded?.history) size += 9;
@@ -87,35 +217,10 @@ class EnergyInsightsCard extends HTMLElement {
       JSON.stringify(period?.attributes?.options || []),
       stats?.state,
       stats?.last_updated,
-      stats?.attributes?.backend_version,
-      stats?.attributes?.price_records_source,
-      stats?.attributes?.price_record_days,
-      JSON.stringify(stats?.attributes?.monthly_history || []),
+      this._locale,
+      this._hass.config?.time_zone,
+      stats?.last_updated ? "" : JSON.stringify(stats?.attributes),
     ].join("|");
-  }
-
-  _escape(value) {
-    return String(value ?? "")
-      .replace(/&/g, "&amp;")
-      .replace(/</g, "&lt;")
-      .replace(/>/g, "&gt;")
-      .replace(/"/g, "&quot;")
-      .replace(/'/g, "&#039;");
-  }
-
-  _number(value) {
-    if (value === null || value === undefined || value === "") return NaN;
-    const number = Number(value);
-    return Number.isFinite(number) ? number : NaN;
-  }
-
-  _formatNumber(value, decimals = 2) {
-    const number = this._number(value);
-    if (!Number.isFinite(number)) return "–";
-    return new Intl.NumberFormat("sv-SE", {
-      minimumFractionDigits: 0,
-      maximumFractionDigits: decimals,
-    }).format(number);
   }
 
   _date(value) {
@@ -129,7 +234,7 @@ class EnergyInsightsCard extends HTMLElement {
   _formatDate(value, withYear = false) {
     const date = this._date(value);
     if (!date) return value ? String(value) : "–";
-    return date.toLocaleDateString("sv-SE", {
+    return date.toLocaleDateString(this._locale, {
       day: "2-digit",
       month: "2-digit",
       ...(withYear ? { year: "numeric" } : {}),
@@ -140,29 +245,32 @@ class EnergyInsightsCard extends HTMLElement {
     const date = this._date(value);
     if (!date) return value ? String(value) : "–";
     return (
-      date.toLocaleDateString("sv-SE", { day: "2-digit", month: "2-digit" }) +
+      date.toLocaleDateString(this._locale, { day: "2-digit", month: "2-digit" }) +
       " " +
-      date.toLocaleTimeString("sv-SE", { hour: "2-digit", minute: "2-digit" })
+      date.toLocaleTimeString(this._locale, { hour: "2-digit", minute: "2-digit" })
     );
   }
 
   _formatUpdated(value) {
     const date = this._date(value);
     if (!date) return "";
-    return date.toLocaleTimeString("sv-SE", { hour: "2-digit", minute: "2-digit" });
+    return date.toLocaleTimeString(this._locale, { hour: "2-digit", minute: "2-digit" });
   }
 
   _periodLabel(period) {
     const value = String(period || "");
     if (/^\d{4}-\d{2}$/.test(value)) {
       const parts = value.split("-").map(Number);
-      const label = new Date(parts[0], parts[1] - 1, 1, 12).toLocaleDateString("sv-SE", {
+      const label = new Date(parts[0], parts[1] - 1, 1, 12).toLocaleDateString(this._locale, {
         month: "long",
         year: "numeric",
       });
       return label.charAt(0).toUpperCase() + label.slice(1);
     }
-    if (/^\d{4}$/.test(value)) return value + " · Hittills";
+    const attrs = this._entity(this._config.statistics_entity)?.attributes || {};
+    if (value === this._currentMonth(attrs).slice(0, 4)) {
+      return value + this._t(" · Hittills", " · To date");
+    }
     return value || "Period";
   }
 
@@ -171,27 +279,18 @@ class EnergyInsightsCard extends HTMLElement {
     const end = this._date(attrs?.period_end);
     if (!start || !end) return "";
 
-    const now = new Date();
-    const endIsToday =
-      end.getFullYear() === now.getFullYear() &&
-      end.getMonth() === now.getMonth() &&
-      end.getDate() === now.getDate();
-
-    const startText = start.toLocaleDateString("sv-SE", {
-      day: "numeric",
-      month: "short",
-    });
-    const endText = endIsToday
-      ? "idag"
-      : end.toLocaleDateString("sv-SE", { day: "numeric", month: "short" });
-
-    return startText + " – " + endText;
+    const options = { timeZone: this._hass.config?.time_zone, day: "numeric", month: "short" };
+    const last = new Date(end.getTime() - 1); // Exclusive backend boundary.
+    const today = new Date().toLocaleDateString(this._locale, { timeZone: options.timeZone });
+    const endText = last.toLocaleDateString(this._locale, { timeZone: options.timeZone }) === today
+      ? this._t("idag", "today") : last.toLocaleDateString(this._locale, options);
+    return start.toLocaleDateString(this._locale, options) + " – " + endText;
   }
 
   _historyStart(attrs) {
     const date = this._date(attrs?.period_start);
     if (!date) return "";
-    return date.toLocaleDateString("sv-SE", {
+    return date.toLocaleDateString(this._locale, {
       day: "2-digit",
       month: "2-digit",
       year: "numeric",
@@ -201,10 +300,10 @@ class EnergyInsightsCard extends HTMLElement {
   _priceBasis(attrs) {
     const vat = this._number(attrs.price_vat_rate);
     if (Number.isFinite(vat) && vat > 0) {
-      return "Inkl. " + this._formatNumber(vat * 100, 1) + " % moms";
+      return this._t("Inkl. ", "Incl. ") + this._formatNumber(vat * 100, 1) + this._t(" % moms", "% VAT");
     }
-    if (Number.isFinite(vat) && vat === 0) return "Exkl. moms";
-    return "Enligt vald prissensor";
+    if (Number.isFinite(vat) && vat === 0) return this._t("Exkl. moms", "Excl. VAT");
+    return this._t("Enligt vald prissensor", "From price sensor");
   }
 
   _moreInfoButton(className, inner) {
@@ -233,7 +332,7 @@ class EnergyInsightsCard extends HTMLElement {
       "record " + (low ? "low" : "high"),
       '<span class="record-icon"><ha-icon icon="' + (low ? "mdi:arrow-down" : "mdi:arrow-up") + '"></ha-icon></span>' +
         '<span class="record-copy">' +
-          '<span class="record-label">' + (low ? "Lägst" : "Högst") + "</span>" +
+          '<span class="record-label">' + (low ? this._t("Lägst", "Lowest") : this._t("Högst", "Highest")) + "</span>" +
           '<strong>' + this._escape(valueText) + "</strong>" +
           '<span class="record-time">' + this._escape(this._formatDateTime(time)) + "</span>" +
         "</span>"
@@ -242,8 +341,8 @@ class EnergyInsightsCard extends HTMLElement {
 
   _statsSummary(attrs) {
     return (
-      this._formatNumber(attrs.average_kwh_per_day, 2) + " kWh/dag · " +
-      "topp " + this._formatNumber(attrs.peak_power_kw, 2) + " kW"
+      this._formatNumber(attrs.average_kwh_per_day, 2) + this._t(" kWh/dag · ", " kWh/day · ") +
+      this._t("topp ", "peak ") + this._formatNumber(attrs.peak_power_kw, 2) + " kW"
     );
   }
 
@@ -272,19 +371,138 @@ class EnergyInsightsCard extends HTMLElement {
     );
   }
 
+  _costPanel(ce, current) {
+    const t = this._t.bind(this);
+    const forecast = current && this._valid(ce.forecast_month_sek)
+      ? '<span class="hero-forecast"><ha-icon icon="mdi:chart-line"></ha-icon>' +
+        t("Månadsprognos", "Monthly forecast") + ' <strong>~' + this._unit(ce.forecast_month_sek) + '</strong></span>'
+      : "";
+    return this._moreInfoButton("cost-panel ce-total",
+      '<span class="cost-head"><span>' + t("Elkostnad", "Electricity cost") +
+      '</span><small>' + this._label(ce.status) + ' · ' + t("inkl. moms", "incl. VAT") + '</small></span>' +
+      '<strong class="hero-number">' + this._formatNumber(ce.total_sek) + '<small>kr</small></strong>' +
+      '<span class="hero-meta">' + t("Snitt", "Average") + ' ' + this._unit(ce.average_sek_kwh, "kr/kWh", 3) +
+      '</span>' + forecast);
+  }
+
+  _split(gross) {
+    if (!this._valid(gross?.retail) || !this._valid(gross.grid_with_tax)) return "";
+    return '<div class="split"><span>' + this._label("retail") + '<strong>' + this._unit(gross.retail) +
+      '</strong></span><span>' + this._t("Elnät inkl. skatt", "Grid incl. tax") +
+      '<strong>' + this._unit(gross.grid_with_tax) + '</strong></span></div>';
+  }
+
+  _row(label, value, style = "") {
+    return '<div class="detail ' + style + '"><span>' + this._escape(label) + '</span><strong>' +
+      this._escape(value) + '</strong></div>';
+  }
+
+  _costAccordion(ce, usable) {
+    if (!ce) return "";
+    const t = this._t.bind(this);
+    const status = this._label(usable ? ce.status : "incomplete");
+    const amount = ce.breakdown?.[this._basis];
+    if (!amount || !this._expanded.costs) {
+      return this._accordion("costs", "Cost Engine", t("Kostnadsspecifikation", "Cost breakdown"),
+        status, t("Specifikation saknas.", "Breakdown unavailable."));
+    }
+    const items = amount.items || {};
+    const line = (label, value, style) => this._row(label, this._unit(value), style);
+    const fixed = t("Fast avgift", "Fixed fee");
+    const subtotal = t("Delsumma", "Subtotal");
+    const toggle = (id, label) => '<button type="button" data-action="vat" data-basis="' +
+      id + '" aria-pressed="' + (this._basis === id) + '">' + label + '</button>';
+    const body =
+      '<div class="vat-switch">' + toggle("gross", t("Inkl. moms", "Incl. VAT")) +
+      toggle("net", t("Exkl. moms", "Excl. VAT")) + '</div>' +
+      '<div class="groups"><div class="group"><b>' + this._label("retail") + '</b>' +
+        line(t("Energikostnad", "Energy"), items.supply) +
+        line(this._label("retail.markup_sek_kwh"), items.markup) +
+        line(fixed, items.retail_fixed) +
+        line(subtotal, amount.retail, "subtotal") +
+      '</div><div class="group"><b>' + this._label("grid") + '</b>' +
+        line(this._label("grid.transfer_sek_kwh"), items.transfer) +
+        line(fixed, items.grid_fixed) +
+        line(this._label("tax"), items.tax) +
+        (this._valid(items.demand) ? line(this._label("demand"), items.demand) : "") +
+        line(subtotal, amount.grid_with_tax, "subtotal") +
+      '</div></div>' +
+      line(t("Total kostnad", "Total cost"), usable ? amount.total : null, "total") +
+      line(this._basis === "gross" ? t("Varav moms", "VAT included") : t("Moms tillkommer", "VAT excluded"),
+        usable ? ce.vat_sek : null) +
+      line(t("Fasta kostnader", "Fixed costs"), amount.fixed) +
+      line(t("Rörliga kostnader", "Variable costs"), amount.variable) +
+      this._row(t("Genomsnittlig kostnad", "Average cost"), this._unit(amount.average, "kr/kWh", 3)) +
+      this._row(t("Rörlig kostnad", "Variable cost"), this._unit(amount.marginal, "kr/kWh", 3));
+    return this._accordion("costs", "Cost Engine", t("Kostnadsspecifikation", "Cost breakdown"), status, body);
+  }
+
+  _tariff(version) {
+    const [key, value, year, rate] = String(version).split(":");
+    if (key === "tax_rate") {
+      return this._label("tax") + " " + year + " · " + this._label(value) +
+        " · " + this._unit(rate, "kr/kWh", 4) + this._t(" exkl. moms", " excl. VAT");
+    }
+    return this._label(key) + " · " + value;
+  }
+
+  _quality(attrs, ce, usable, energy) {
+    const t = this._t.bind(this);
+    const status = this._label(!ce ? "off" : usable ? ce.status : "incomplete");
+    const title = t("Avtal & datakvalitet", "Contracts & data quality");
+    const summary = "Cost Engine · " + status;
+    const eyebrow = t("Underlag", "Sources");
+    if (!this._expanded.quality) return this._accordion("quality", eyebrow, title, summary, "");
+    const a = attrs.agreement || {};
+    const optional = (label, value) => value != null && value !== "" && value !== "–"
+      ? this._row(label, value) : "";
+    const list = (label, codes, format = code => this._label(code), separator = " · ") =>
+      Array.isArray(codes) ? optional(label, [...new Set(codes.map(format))].join(separator)) : "";
+    const stamp = value => {
+      const date = this._date(value);
+      return date?.toLocaleString(this._locale, { timeZone: this._hass.config?.time_zone,
+        dateStyle: "short", timeStyle: "short" });
+    };
+    const body =
+      optional(t("Avtal per", "Terms on"), a.as_of) +
+      optional(t("Elhandelsleverantör", "Electricity supplier"), a.retail_provider) +
+      optional(this._label("retail.price_model"), a.price_model && this._label(a.price_model)) +
+      optional(t("Elnätsägare", "Grid operator"), a.grid_provider) +
+      optional(t("Huvudsäkring", "Main fuse"), this._unit(a.fuse_ampere, "A", 0)) +
+      optional(this._label("billing.mode"), a.billing_mode && this._label(a.billing_mode)) +
+      this._row("Recorder", this._label(attrs.recorder_status || "waiting")) +
+      this._row(t("Förbrukningsruta", "Consumption tile"), this._unit(energy, "kWh", 3)) +
+      optional(t("Periodslut", "Period end"), stamp(attrs.period_end)) +
+      optional(t("Förbrukning uppdaterad", "Consumption updated"), stamp(attrs.energy_as_of)) +
+      this._row("Cost Engine", status, "subtotal") +
+      (ce ?
+        optional(t("Bryttidpunkt", "Cutoff"), stamp(ce.as_of)) +
+        this._row(t("Uppmätt energi", "Measured energy"), this._unit(ce.measured_kwh, "kWh", 3)) +
+        this._row(t("Debiterad energi", "Billed energy"), this._unit(ce.billed_kwh, "kWh", 3)) +
+        this._row(t("Energitäckning", "Energy coverage"), this._unit(ce.energy_coverage_percent, "%")) +
+        this._row(t("Kostnadstäckning", "Cost coverage"), this._unit(ce.coverage_percent, "%")) +
+        list(this._label("monthly"), ce.monthly_rate_status) +
+        list(t("Saknade avtalsuppgifter", "Missing terms"), ce.missing) +
+        list(t("Datagap", "Data gaps"), ce.issues) +
+        (ce.history_error ? this._row(t("Historik", "History"), this._label("cost_history_unavailable")) : "") +
+        list(t("Uppskattningsorsaker", "Reasons for estimate"), ce.estimates) +
+        list(t("Tariffversioner", "Tariff versions"), ce.tariff_versions, v => this._tariff(v), "\n") : "");
+    return this._accordion("quality", eyebrow, title, summary, body);
+  }
+
   _statsAccordion(attrs) {
     const body =
       '<div class="stats-grid">' +
-        this._stat("mdi:calendar-today", "Snitt / dag", this._formatNumber(attrs.average_kwh_per_day, 2) + " kWh", "", "accent") +
-        this._stat("mdi:trending-up", "Högsta dygn", this._formatNumber(attrs.highest_day_kwh, 2) + " kWh", this._formatDate(attrs.highest_day_date, true), "high") +
-        this._stat("mdi:trending-down", "Lägsta dygn", this._formatNumber(attrs.lowest_day_kwh, 2) + " kWh", this._formatDate(attrs.lowest_day_date, true), "low") +
-        this._stat("mdi:flash", "Toppeffekt", this._formatNumber(attrs.peak_power_kw, 2) + " kW", this._formatDateTime(attrs.peak_power_time), "peak") +
+        this._stat("mdi:calendar-today", this._t("Snitt / dag", "Daily average"), this._formatNumber(attrs.average_kwh_per_day, 2) + " kWh", "", "accent") +
+        this._stat("mdi:trending-up", this._t("Högsta dygn", "Highest day"), this._formatNumber(attrs.highest_day_kwh, 2) + " kWh", this._formatDate(attrs.highest_day_date, true), "high") +
+        this._stat("mdi:trending-down", this._t("Lägsta dygn", "Lowest day"), this._formatNumber(attrs.lowest_day_kwh, 2) + " kWh", this._formatDate(attrs.lowest_day_date, true), "low") +
+        this._stat("mdi:flash", this._t("Toppeffekt", "Peak power"), this._formatNumber(attrs.peak_power_kw, 2) + " kW", this._formatDateTime(attrs.peak_power_time), "peak") +
       '</div>';
 
     return this._accordion(
       "stats",
-      "Förbrukningsprofil",
-      "Nyckeltal",
+      this._t("Förbrukningsprofil", "Consumption profile"),
+      this._t("Nyckeltal", "Key figures"),
       this._statsSummary(attrs),
       body
     );
@@ -297,8 +515,8 @@ class EnergyInsightsCard extends HTMLElement {
     const isQuarter = attrs.price_records_source === "nordpool_quarter_hour";
     const sourceText = isQuarter ? "15 min" : "Recorder";
     const historyText = isQuarter
-      ? this._formatNumber(attrs.price_record_days, 0) + " dagar historik"
-      : this._formatNumber(attrs.price_hour_rows, 0) + " timmar historik";
+      ? this._formatNumber(attrs.price_record_days, 0) + this._t(" dagar historik", " days of history")
+      : this._formatNumber(attrs.price_hour_rows, 0) + this._t(" timmar historik", " hours of history");
 
     const badges =
       '<span class="accordion-badges">' +
@@ -310,7 +528,7 @@ class EnergyInsightsCard extends HTMLElement {
       '<div class="price-periods">' +
         '<div class="price-period">' +
           '<div class="price-period-head">' +
-            '<strong>Denna månad</strong>' +
+            '<strong>' + this._t("Denna månad", "This month") + '</strong>' +
             '<span>' + this._escape(historyText) + '</span>' +
           '</div>' +
           '<div class="record-grid">' +
@@ -320,8 +538,8 @@ class EnergyInsightsCard extends HTMLElement {
         '</div>' +
         '<div class="price-period">' +
           '<div class="price-period-head">' +
-            '<strong>Detta år</strong>' +
-            (start ? '<span>Från ' + this._escape(start) + '</span>' : "") +
+            '<strong>' + this._t("Detta år", "This year") + '</strong>' +
+            (start ? '<span>' + this._t("Från ", "From ") + this._escape(start) + '</span>' : "") +
           '</div>' +
           '<div class="record-grid">' +
             this._record("low", attrs.price_low_year_sek_kwh, attrs.price_low_year_time) +
@@ -333,7 +551,7 @@ class EnergyInsightsCard extends HTMLElement {
     return this._accordion(
       "prices",
       "Nord Pool",
-      "Prisrekord",
+      this._t("Prisrekord", "Price records"),
       this._priceSummary(attrs),
       body,
       badges
@@ -341,22 +559,22 @@ class EnergyInsightsCard extends HTMLElement {
   }
 
   _historyAccordion(attrs) {
-    const rows = Array.isArray(attrs.monthly_history) ? attrs.monthly_history : [];
+    const rows = this._months(attrs);
     const first = rows[0]?.month;
     const last = rows[rows.length - 1]?.month;
     const summary = rows.length
-      ? rows.length + " mån · " + this._periodLabel(first).replace(/^./, (char) => char.toLowerCase()) +
+      ? rows.length + this._t(" mån · ", " mo · ") + this._periodLabel(first).replace(/^./, (char) => char.toLowerCase()) +
         (last && last !== first ? "–" + this._periodLabel(last).replace(/^./, (char) => char.toLowerCase()) : "")
-      : "Ingen historik";
+      : this._t("Ingen historik", "No history");
 
     const body = rows.length
       ? '<energy-insights-history-card class="history-inline"></energy-insights-history-card>'
-      : '<div class="history-empty"><ha-icon icon="mdi:chart-line-variant"></ha-icon><span>Ingen månadshistorik ännu</span></div>';
+      : '<div class="history-empty"><ha-icon icon="mdi:chart-line-variant"></ha-icon><span>' + this._t("Ingen månadshistorik ännu", "No monthly history yet") + '</span></div>';
 
     return this._accordion(
       "history",
-      "Historik",
-      "Månadshistorik",
+      this._t("Historik", "History"),
+      this._t("Månadshistorik", "Monthly history"),
       summary,
       body
     );
@@ -368,10 +586,16 @@ class EnergyInsightsCard extends HTMLElement {
 
     if (action === "toggle-section") {
       const section = target?.dataset?.section;
-      if (section === "stats" || section === "prices" || section === "history") {
+      if (Object.hasOwn(this._expanded, section)) {
         this._expanded[section] = !this._expanded[section];
         this._render();
       }
+      return;
+    }
+
+    if (action === "vat") {
+      this._basis = target.dataset.basis === "net" ? "net" : "gross";
+      this._render();
       return;
     }
 
@@ -413,7 +637,7 @@ class EnergyInsightsCard extends HTMLElement {
         this._styles() +
         '<ha-card class="energy-card"><div class="error">' +
           '<ha-icon icon="mdi:alert-circle-outline"></ha-icon>' +
-          '<div><strong>Data saknas</strong><span>' +
+          '<div><strong>' + this._t("Data saknas", "Missing data") + '</strong><span>' +
             this._escape(this._config.statistics_entity) + " · " +
             this._escape(this._config.period_entity) +
           "</span></div>" +
@@ -421,7 +645,9 @@ class EnergyInsightsCard extends HTMLElement {
       return;
     }
 
-    const attrs = statsEntity.attributes || {};
+    const data = statsEntity.attributes || {};
+    const pending = data.period && periodEntity.state && data.period !== periodEntity.state;
+    const attrs = pending ? { energy_kwh: null, recorder_status: "waiting", backend_version: data.backend_version } : data;
     const period = periodEntity.state || attrs.period || "";
     const options = Array.isArray(periodEntity.attributes?.options)
       ? periodEntity.attributes.options
@@ -437,7 +663,11 @@ class EnergyInsightsCard extends HTMLElement {
     const range = this._periodRange(attrs);
     const updated = this._formatUpdated(statsEntity.last_updated);
 
-    const energyValue = this._formatNumber(statsEntity.state, 2);
+    const energy = Object.hasOwn(attrs, "energy_kwh") ? attrs.energy_kwh : statsEntity.state;
+    const energyValue = this._formatNumber(energy, 2);
+    const current = period === this._currentMonth(attrs);
+    const ce = attrs.calculated_cost;
+    const usable = this._usable(ce, ce?.total_sek);
     const forecastValue = this._number(attrs.forecast_month_kwh);
     const grossCost = this._formatNumber(attrs.cost_gross_sek, 2);
     const netCost = this._formatNumber(attrs.cost_net_sek, 2);
@@ -451,13 +681,13 @@ class EnergyInsightsCard extends HTMLElement {
           '<div class="brand">' +
             '<div class="brand-icon"><ha-icon icon="mdi:lightning-bolt"></ha-icon></div>' +
             '<div class="brand-copy">' +
-              '<span class="eyebrow">Elöversikt</span>' +
+              '<span class="eyebrow">' + this._t("Elöversikt", "Electricity overview") + '</span>' +
               '<h2>' + this._escape(this._config.title) + "</h2>" +
             "</div>" +
           "</div>" +
           '<div class="status ' + (recorderOk ? "ok" : "error-state") + '">' +
             '<span class="dot"></span>' +
-            '<span>' + (recorderOk ? "Data OK" : "Recorder-fel") + "</span>" +
+            '<span>' + (recorderOk ? "Data OK" : this._label(attrs.recorder_status || "waiting")) + "</span>" +
           "</div>" +
         "</header>" +
 
@@ -475,57 +705,64 @@ class EnergyInsightsCard extends HTMLElement {
         '<section class="overview">' +
           this._moreInfoButton(
             "energy-hero",
-            '<span class="hero-top"><span class="hero-icon"><ha-icon icon="mdi:lightning-bolt"></ha-icon></span><span>Förbrukning</span></span>' +
+            '<span class="hero-top"><span class="hero-icon"><ha-icon icon="mdi:lightning-bolt"></ha-icon></span><span>' + this._t("Förbrukning", "Consumption") + '</span></span>' +
             '<span class="hero-number">' + this._escape(energyValue) + '<small>kWh</small></span>' +
             '<span class="hero-bottom">' +
               '<span class="hero-meta">' +
-                this._escape(this._formatNumber(attrs.average_kwh_per_day, 2) + " kWh/dag") +
+                this._escape(this._formatNumber(attrs.average_kwh_per_day, 2) + this._t(" kWh/dag", " kWh/day")) +
               "</span>" +
-              (Number.isFinite(forecastValue)
-                ? '<span class="hero-forecast"><ha-icon icon="mdi:chart-line"></ha-icon><span>Prognos <strong>~' +
+              (current && Number.isFinite(forecastValue)
+                ? '<span class="hero-forecast"><ha-icon icon="mdi:chart-line"></ha-icon><span>' + this._t("Prognos ", "Forecast ") + '<strong>~' +
                   this._escape(this._formatNumber(forecastValue, 0)) + ' kWh</strong></span></span>'
                 : "") +
             "</span>"
           ) +
-          '<div class="cost-panel">' +
-            '<div class="cost-head"><span>Elkostnad</span><small>vald period</small></div>' +
+          (usable ? this._costPanel(ce, current) : '<div class="cost-panel">' +
+            '<div class="cost-head"><span>' + this._t("Elkostnad", "Electricity cost") + '</span><small>' +
+              (ce ? this._t("Befintlig kostnadskälla", "Legacy cost source") : this._t("vald period", "selected period")) +
+            '</small></div>' +
             '<div class="cost-grid">' +
               this._moreInfoButton(
                 "cost-item gross",
                 '<span class="cost-icon"><ha-icon icon="mdi:cash"></ha-icon></span>' +
-                '<span class="cost-copy"><span>Brutto</span><strong>' +
+                '<span class="cost-copy"><span>' + this._t("Brutto", "Gross") + '</span><strong>' +
                   this._escape(grossCost) + ' <small>kr</small></strong>' +
                   '<em>' + this._escape(grossAvg) + " kr/kWh</em></span>"
               ) +
               this._moreInfoButton(
                 "cost-item net",
                 '<span class="cost-icon"><ha-icon icon="mdi:cash-minus"></ha-icon></span>' +
-                '<span class="cost-copy"><span>Netto</span><strong>' +
+                '<span class="cost-copy"><span>' + this._t("Netto", "Net") + '</span><strong>' +
                   this._escape(netCost) + ' <small>kr</small></strong>' +
                   '<em>' + this._escape(netAvg) + " kr/kWh</em></span>"
               ) +
             "</div>" +
-          "</div>" +
+          "</div>") +
         "</section>" +
-
+        (usable ? this._split(ce.breakdown?.gross) : ce ?
+          '<div class="notice"><ha-icon icon="mdi:information-outline"></ha-icon>' +
+            this._t("Cost Engine saknar avtalsuppgifter eller beräkningsunderlag.",
+              "Cost Engine needs contract details or measurement data.") + '</div>' : "") +
+        this._costAccordion(ce, usable) +
         this._statsAccordion(attrs) +
         this._priceAccordion(attrs) +
         this._historyAccordion(attrs) +
+        this._quality(attrs, ce, usable, energy) +
 
         '<footer class="footer">' +
           '<span class="footer-source">' +
             (attrs.price_records_source === "nordpool_quarter_hour"
-              ? '<ha-icon icon="mdi:clock-outline"></ha-icon> Kvartsdata'
+              ? '<ha-icon icon="mdi:clock-outline"></ha-icon> ' + this._t("Kvartsdata", "15 min")
               : '<ha-icon icon="mdi:database-clock-outline"></ha-icon> Recorder') +
           "</span>" +
-          (updated ? '<span>Uppdaterad ' + this._escape(updated) + "</span>" : "") +
-          '<span class="version">Kort ' + ENERGY_INSIGHTS_CARD_VERSION +
+          (updated ? '<span>' + this._t("Uppdaterad ", "Updated ") + this._escape(updated) + "</span>" : "") +
+          '<span class="version">' + this._t("Kort ", "Card ") + ENERGY_INSIGHTS_CARD_VERSION +
             " · Backend " + this._escape(attrs.backend_version || "–") + "</span>" +
         "</footer>" +
       "</ha-card>";
 
     if (this._expanded?.history) {
-      const historyCard = this.shadowRoot.querySelector("energy-insights-history-card.history-inline");
+      const historyCard = this.shadowRoot.querySelector?.("energy-insights-history-card.history-inline");
       if (historyCard) {
         historyCard.setConfig({
           statistics_entity: this._config.statistics_entity,
@@ -538,7 +775,7 @@ class EnergyInsightsCard extends HTMLElement {
 
   _styles() {
     return '<style>' +
-      ':host{display:block;color:var(--primary-text-color);--ei-accent:var(--primary-color,#03a9f4);--ei-success:var(--success-color,#43a047);--ei-danger:var(--error-color,#e53935);--ei-info:var(--info-color,#039be5)}' +
+      ':host{display:block;container-type:inline-size;color:var(--primary-text-color);--ei-accent:var(--primary-color,#03a9f4);--ei-success:var(--success-color,#43a047);--ei-danger:var(--error-color,#e53935);--ei-info:var(--info-color,#039be5)}' +
       '*{box-sizing:border-box}button,select{font:inherit}button{font-family:inherit}' +
       '.energy-card{overflow:hidden;padding:22px;border-radius:var(--ha-card-border-radius,24px);background:radial-gradient(circle at 100% 0%,color-mix(in srgb,var(--ei-accent) 12%,transparent),transparent 34%),linear-gradient(180deg,color-mix(in srgb,var(--card-background-color) 96%,var(--ei-accent) 4%),var(--card-background-color));box-shadow:var(--ha-card-box-shadow,none)}' +
 
@@ -560,15 +797,60 @@ class EnergyInsightsCard extends HTMLElement {
 
       '.footer{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-top:16px;padding-top:12px;border-top:1px solid color-mix(in srgb,var(--divider-color) 80%,transparent);color:var(--primary-text-color);font-size:9px;font-weight:650;opacity:1}.footer-source{display:inline-flex;align-items:center;gap:4px;color:var(--primary-text-color)}.footer-source ha-icon{--mdc-icon-size:12px;color:var(--ei-accent)}.footer>span:not(.version){color:color-mix(in srgb,var(--primary-text-color) 78%,transparent)}.footer .version{margin-left:auto;padding:4px 7px;border-radius:999px;background:color-mix(in srgb,var(--ei-danger) 10%,transparent);color:var(--ei-danger);font-weight:800;letter-spacing:.01em}.loading,.error{min-height:90px;display:flex;align-items:center;gap:12px;padding:18px}.error ha-icon{color:var(--ei-danger)}.error div{display:grid;gap:3px}.error span{color:var(--secondary-text-color);font-size:12px}' +
 
-      '@media(max-width:680px){.energy-card{padding:17px}.header{margin-bottom:15px}.header h2{font-size:21px}.brand-icon{width:42px;height:42px;flex-basis:42px}.toolbar{padding:10px 11px}.overview{grid-template-columns:1fr}.energy-hero{min-height:126px}.hero-number{font-size:30px}.cost-panel{padding:12px}.accordion-head{padding:13px 2px}.accordion-body{padding-bottom:14px}}' +
-      '@media(max-width:430px){.energy-card{padding:15px;border-radius:20px}.header{gap:9px}.brand{gap:9px}.brand-icon{width:40px;height:40px;flex-basis:40px;border-radius:13px}.header h2{font-size:20px}.status{padding:7px 8px}.status span:last-child{display:none}.toolbar{align-items:stretch;flex-direction:column;gap:8px}.toolbar-copy{padding:0 2px}.select-wrap{max-width:none;min-width:0;flex:auto}.overview{gap:9px}.energy-hero{min-height:118px;padding:14px}.hero-number{font-size:29px}.cost-item{padding:10px 3px;gap:8px}.cost-icon{width:29px;height:29px;flex-basis:29px}.cost-copy{column-gap:8px}.cost-copy strong{font-size:17px}.cost-copy em{font-size:9px}.stats-grid{gap:7px}.stat{min-height:72px;padding:10px;gap:8px}.stat-icon{width:31px;height:31px;flex-basis:31px}.stat-value{font-size:16px}.accordion-head{grid-template-columns:minmax(0,1fr) auto;grid-template-areas:"title chevron" "summary badges";row-gap:6px}.accordion-summary{white-space:normal}.accordion-badges{justify-content:flex-start}.record-grid{gap:7px}.record{padding:10px 9px;gap:7px}.record-icon{width:29px;height:29px;flex-basis:29px}.record-copy strong{font-size:14px}.footer{gap:6px 9px}.footer .version{width:100%;margin-left:0}}' +
-      '@media(max-width:350px){.stats-grid,.record-grid{grid-template-columns:1fr}.cost-copy{grid-template-columns:1fr;grid-template-areas:"label" "value" "avg"}.cost-copy em{text-align:left}.accordion-head{grid-template-columns:minmax(0,1fr) auto;grid-template-areas:"title chevron" "summary summary" "badges badges"}.accordion-badges{justify-content:flex-start}}' +
-      "</style>";
+      '@container(max-width:680px){.energy-card{padding:17px}.header{margin-bottom:15px}.header h2{font-size:21px}.brand-icon{width:42px;height:42px;flex-basis:42px}.toolbar{padding:10px 11px}.overview{grid-template-columns:1fr}.energy-hero{min-height:126px}.hero-number{font-size:30px}.cost-panel{padding:12px}.accordion-head{padding:13px 2px}.accordion-body{padding-bottom:14px}}' +
+      '@container(max-width:430px){.energy-card{padding:15px;border-radius:20px}.header{gap:9px}.brand{gap:9px}.brand-icon{width:40px;height:40px;flex-basis:40px;border-radius:13px}.header h2{font-size:20px}.status{padding:7px 8px}.toolbar{align-items:stretch;flex-direction:column;gap:8px}.toolbar-copy{padding:0 2px}.select-wrap{max-width:none;min-width:0;flex:auto}.overview{gap:9px}.energy-hero{min-height:118px;padding:14px}.hero-number{font-size:29px}.cost-item{padding:10px 3px;gap:8px}.cost-icon{width:29px;height:29px;flex-basis:29px}.cost-copy{column-gap:8px}.cost-copy strong{font-size:17px}.cost-copy em{font-size:9px}.stats-grid{gap:7px}.stat{min-height:72px;padding:10px;gap:8px}.stat-icon{width:31px;height:31px;flex-basis:31px}.stat-value{font-size:16px}.accordion-head{grid-template-columns:minmax(0,1fr) auto;grid-template-areas:"title chevron" "summary badges";row-gap:6px}.accordion-summary{white-space:normal}.accordion-badges{justify-content:flex-start}.record-grid{gap:7px}.record{padding:10px 9px;gap:7px}.record-icon{width:29px;height:29px;flex-basis:29px}.record-copy strong{font-size:14px}.footer{gap:6px 9px}.footer .version{width:100%;margin-left:0}}' +
+      '@container(max-width:350px){.stats-grid,.record-grid{grid-template-columns:1fr}.cost-copy{grid-template-columns:1fr;grid-template-areas:"label" "value" "avg"}.cost-copy em{text-align:left}.accordion-head{grid-template-columns:minmax(0,1fr) auto;grid-template-areas:"title chevron" "summary summary" "badges badges"}.accordion-badges{justify-content:flex-start}}' +
+      `
+ha-card{display:block}
+.ce-total{color:inherit;text-align:left;display:flex;flex-direction:column;justify-content:center;gap:8px;cursor:pointer}
+.ce-total .cost-head{width:100%;margin:0;flex-wrap:wrap}
+.ce-total .hero-number{margin:0}
+.ce-total .cost-head small{font-size:11px;font-weight:650}
+.hero-number,.hero-forecast{flex-wrap:wrap;max-width:100%;overflow-wrap:anywhere}
+.hero-meta,.hero-forecast{font-size:11px}
+.notice{display:flex;align-items:center;gap:8px;color:var(--secondary-text-color);font-size:12px;margin:-4px 0 14px}
+.notice ha-icon{--mdc-icon-size:17px;color:var(--ei-info)}
+.split,.groups{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.split{margin:-6px 0 14px}
+.split>span,.group{font-size:12px;padding:12px;border:1px solid var(--divider-color);border-radius:14px}
+.split>span{display:flex;align-items:center;justify-content:space-between;gap:4px;flex-wrap:wrap;padding:9px 12px;color:var(--secondary-text-color)}
+.split strong{color:var(--primary-text-color);font-size:14px}
+.vat-switch{display:flex;width:fit-content;background:color-mix(in srgb,var(--primary-text-color) 7%,transparent);border-radius:12px;padding:3px;margin:0 0 12px auto}
+.vat-switch button{cursor:pointer;border:none;background:none;color:var(--secondary-text-color);font-size:12px;font-weight:650;padding:9px 12px;border-radius:10px}
+.vat-switch [aria-pressed=true]{color:var(--primary-text-color);background:var(--card-background-color);box-shadow:0 1px 3px #0002}
+.group{display:flex;flex-direction:column}
+.group b{font-size:14px;margin-bottom:5px}
+.detail{display:flex;justify-content:space-between;gap:12px;font-size:12px;padding:5px 0;overflow-wrap:anywhere}
+.detail span{color:var(--secondary-text-color);flex-shrink:0;max-width:53%}
+.detail strong{text-align:right;font-weight:600;white-space:pre-line}
+.detail.subtotal{border-top:1px solid var(--divider-color);margin-top:auto;padding-top:9px}
+.detail.subtotal span,.detail.total span{color:inherit;font-weight:700}
+.detail.total{font-size:16px;margin-top:8px}
+.accordion-summary{font-size:11px}
+.accordion-title,.stat-copy,.record-copy{overflow-wrap:anywhere}
+@container(max-width:600px){
+  .groups{grid-template-columns:1fr}
+  .accordion-head{grid-template-columns:minmax(0,1fr) auto;grid-template-areas:"title chevron" "summary summary";gap:5px}
+  .accordion-head:has(.accordion-badges){grid-template-areas:"title chevron" "summary summary" "badges badges"}
+  .accordion-badges{justify-content:flex-start;flex-wrap:wrap}
+  .accordion-summary{white-space:normal}
+  .stat,.record{flex-direction:column;align-items:flex-start;gap:5px}
+  .record-copy strong{white-space:normal}
+}
+@container(max-width:400px){
+  .header h2{font-size:18px}
+  .brand-icon{width:32px;height:32px;flex-basis:32px}
+  .split>span{padding:9px;font-size:11px}
+  .split strong{width:100%}
+  .header{gap:5px}
+  .status{font-size:10px}
+}
+` + "</style>";
   }
 }
 
 
-class EnergyInsightsHistoryCard extends HTMLElement {
+class EnergyInsightsHistoryCard extends EnergyInsightsElement {
   constructor() {
     super();
     this.attachShadow({ mode: "open" });
@@ -580,7 +862,7 @@ class EnergyInsightsHistoryCard extends HTMLElement {
   setConfig(config) {
     this._config = {
       statistics_entity: "sensor.energy_insights_statistik",
-      title: "Månadshistorik",
+      title: null,
       embedded: false,
       ...config,
     };
@@ -591,8 +873,9 @@ class EnergyInsightsHistoryCard extends HTMLElement {
   set hass(hass) {
     this._hass = hass;
     const entity = energyInsightsEntity(hass, this._config?.statistics_entity);
-    const rows = entity?.attributes?.monthly_history || [];
-    const next = [entity?.last_updated, JSON.stringify(rows)].join("|");
+    const attrs = entity?.attributes || {};
+    const next = [entity?.last_updated, this._locale, attrs.current_month,
+      JSON.stringify(attrs.monthly_history), JSON.stringify(attrs.cost_history)].join("|");
     if (next !== this._signature) {
       this._signature = next;
       this._render();
@@ -603,131 +886,113 @@ class EnergyInsightsHistoryCard extends HTMLElement {
     return 9;
   }
 
-  _number(value) {
-    const number = Number(value);
-    return Number.isFinite(number) ? number : null;
-  }
-
-  _format(value, decimals = 2) {
-    const number = this._number(value);
-    if (number === null) return "–";
-    return new Intl.NumberFormat("sv-SE", {
-      minimumFractionDigits: 0,
-      maximumFractionDigits: decimals,
-    }).format(number);
-  }
-
   _month(value) {
     const match = /^(\d{4})-(\d{2})$/.exec(String(value || ""));
     if (!match) return String(value || "");
     const date = new Date(Number(match[1]), Number(match[2]) - 1, 1, 12);
-    return date.toLocaleDateString("sv-SE", { month: "short", year: "2-digit" });
+    this._monthFormats ??= {};
+    this._monthFormats[this._locale] ??= new Intl.DateTimeFormat(this._locale, { month: "short", year: "2-digit" });
+    return this._monthFormats[this._locale].format(date);
   }
 
   _fullMonth(value) {
     const match = /^(\d{4})-(\d{2})$/.exec(String(value || ""));
     if (!match) return String(value || "");
     const date = new Date(Number(match[1]), Number(match[2]) - 1, 1, 12);
-    return date.toLocaleDateString("sv-SE", { month: "short", year: "numeric" });
-  }
-
-  _currentMonthKey() {
-    const now = new Date();
-    return now.getFullYear() + "-" + String(now.getMonth() + 1).padStart(2, "0");
+    return date.toLocaleDateString(this._locale, { month: "short", year: "numeric" });
   }
 
   _monthLabel(value) {
     const base = this._month(value);
-    return value === this._currentMonthKey() ? base + " · pågår" : base;
+    return value === this._monthKey ? base + this._t(" · pågår", " · MTD") : base;
   }
 
-  _x(index, count) {
-    if (count <= 1) return 180;
-    return 30 + (index * 300) / (count - 1);
+  _series({ legacy, ce }, kind) {
+    if (kind === "energy") return { primary: legacy?.energy_kwh };
+    if (this._usable(ce, ce?.total)) {
+      if (kind === "price") return { average: ce.average };
+      if (["retail", "grid", "tax"].every(key => this._valid(ce[key]))) {
+        return { retail: ce.retail, grid: ce.grid, tax: ce.tax };
+      }
+      return { average: ce.total }; // Older summaries without itemization
+    }
+    return kind === "price"
+      ? { gross: legacy?.avg_price_gross_sek_kwh, net: legacy?.avg_price_net_sek_kwh }
+      : { gross: legacy?.cost_gross_sek, net: legacy?.cost_net_sek };
   }
 
-  _valueLabel(value, unit, x, y, className = "") {
-    return '<text class="value-label ' + className + '" x="' + x.toFixed(1) + '" y="' +
-      Math.max(10, y).toFixed(1) + '">' + this._format(value, unit === "kr/kWh" ? 2 : 1) +
-      (unit ? " " + unit : "") + '</text>';
-  }
-
-  _barChart(rows, key, unit) {
-    const values = rows.map((row) => this._number(row[key]) ?? 0);
-    const max = Math.max(...values, 1);
-    const width = Math.max(12, Math.min(34, 230 / Math.max(rows.length, 1)));
-    const bars = rows.map((row, index) => {
-      const value = this._number(row[key]) ?? 0;
-      const height = (value / max) * 66;
-      const center = this._x(index, rows.length);
-      const x = center - width / 2;
-      const y = 86 - height;
-      return '<g><rect class="bar primary" x="' + x.toFixed(1) + '" y="' + y.toFixed(1) +
-        '" width="' + width.toFixed(1) + '" height="' + height.toFixed(1) + '" rx="4">' +
-        '<title>' + this._month(row.month) + ': ' + this._format(value, 2) + ' ' + unit + '</title></rect>' +
-        this._valueLabel(value, unit, center, y - 5) +
-        '<text class="x-label" x="' + center.toFixed(1) + '" y="108">' +
-        this._monthLabel(row.month) + '</text></g>';
+  _chart(rows, kind, title, unit) {
+    const t = this._t.bind(this);
+    const labels = {
+      primary: "kWh", gross: t("Brutto", "Gross"), net: t("Netto", "Net"),
+      retail: this._label("retail"), grid: t("Elnät exkl. skatt", "Grid excl. tax"),
+      tax: this._label("tax"), average: "CE",
+    };
+    // Only the SVG geometry is accumulated. All displayed totals come from HA.
+    const columns = rows.map(row => {
+      const series = this._series(row, kind);
+      const points = [];
+      let positive = 0, negative = 0;
+      for (const [key, raw] of Object.entries(series)) {
+        const value = this._number(raw);
+        if (!Number.isFinite(value)) continue;
+        const from = "retail" in series ? (value < 0 ? negative : positive) : 0;
+        const to = from + value;
+        positive = Math.max(positive, to);
+        negative = Math.min(negative, to);
+        points.push({ key, from, to, value });
+      }
+      return { ...row, series, points, positive, negative };
+    });
+    const high = Math.max(...columns.map(c => c.positive));
+    const low = Math.min(...columns.map(c => c.negative));
+    const y = v => 98 - 68 * (v - low) / (high - low || 1);
+    const width = Math.max(246, columns.length * 124);
+    const step = width / columns.length;
+    const decimals = kind === "price" ? 3 : 2;
+    const text = (value, x, at, style = "x-label") =>
+      '<text class="' + style + '" x="' + x + '" y="' + at + '">' + this._escape(value) + '</text>';
+    const marks = columns.map(({ month, series, points, ce }, i) => {
+      const x = step * (i + 0.5);
+      const legacy = "gross" in series;
+      const mark = points.map(({ key, from, to, value }) => {
+        const tooltip = '<title>' + this._month(month) + ' · ' + labels[key] + ' ' + this._unit(value, unit, decimals) + '</title>';
+        if (kind === "price") {
+          const prev = columns[i - 1];
+          const prior = prev?.points.find(p => p.key === key);
+          const adjacent = prev && new Date(month + "-01").getTime() - new Date(prev.month + "-01").getTime() <= 31 * 86400000;
+          const line = prior && adjacent ? '<line class="line ' + key + '" x1="' + (x-step) + '" y1="' +
+            y(prior.to) + '" x2="' + x + '" y2="' + y(to) + '"/>' : "";
+          return line + '<circle class="point ' + key + '" cx="' + x + '" cy="' + y(to) + '" r="4">' + tooltip + '</circle>';
+        }
+        const left = legacy ? (key === "gross" ? x - 25 : x + 1) : x - 20;
+        return '<rect class="bar ' + key + '" x="' + left + '" width="' + (legacy ? 24 : 40) +
+          '" rx="' + (legacy || kind === "energy" ? 4 : 1) + '" y="' + Math.min(y(from), y(to)) +
+          '" height="' + Math.abs(y(from) - y(to)) + '">' + tooltip + '</rect>';
+      }).join("");
+      const value = legacy ? [series.gross, series.net].map(n => this._formatNumber(n, decimals)).join(" / ")
+        : this._formatNumber(kind === "cost" ? ce.total : Object.values(series)[0], decimals);
+      let caption = text(value, x, 16, "value-label") + text(this._monthLabel(month), x, 116);
+      if (kind !== "energy") {
+        const source = legacy ? (points.length ? t("Befintlig", "Legacy") : t("Saknas", "Unavailable"))
+          : "CE · " + this._label(ce.status);
+        caption += text(source, x, 131, "source");
+        if (ce && legacy) caption += text(t("CE ofullständig", "CE incomplete"), x, 145);
+        if (kind === "cost" && this._valid(ce?.coverage_percent)) {
+          caption += text(t("Täckning ", "Coverage ") + this._unit(ce.coverage_percent, "%"), x, 159);
+        }
+      }
+      return '<g>' + mark + caption + '</g>';
     }).join("");
-    return '<svg viewBox="0 0 360 118" role="img"><line class="baseline" x1="22" y1="86" x2="338" y2="86"></line>' + bars + '</svg>';
-  }
-
-  _costChart(rows) {
-    const values = rows.flatMap((row) => [
-      this._number(row.cost_gross_sek) ?? 0,
-      this._number(row.cost_net_sek) ?? 0,
-    ]);
-    const max = Math.max(...values, 1);
-    const groupWidth = Math.max(18, Math.min(38, 220 / Math.max(rows.length, 1)));
-    const barWidth = groupWidth * 0.42;
-    const bars = rows.map((row, index) => {
-      const center = this._x(index, rows.length);
-      const gross = this._number(row.cost_gross_sek) ?? 0;
-      const net = this._number(row.cost_net_sek) ?? 0;
-      const gh = (gross / max) * 66;
-      const nh = (net / max) * 66;
-      const gy = 86 - gh;
-      const ny = 86 - nh;
-      return '<g>' +
-        '<rect class="bar gross" x="' + (center - barWidth - 1).toFixed(1) + '" y="' + gy.toFixed(1) +
-        '" width="' + barWidth.toFixed(1) + '" height="' + gh.toFixed(1) + '" rx="3"><title>' +
-        this._month(row.month) + ' brutto: ' + this._format(gross, 2) + ' kr</title></rect>' +
-        '<rect class="bar net" x="' + (center + 1).toFixed(1) + '" y="' + ny.toFixed(1) +
-        '" width="' + barWidth.toFixed(1) + '" height="' + nh.toFixed(1) + '" rx="3"><title>' +
-        this._month(row.month) + ' netto: ' + this._format(net, 2) + ' kr</title></rect>' +
-        this._valueLabel(gross, "kr", center - barWidth / 2 - 1, gy - 5, "gross") +
-        this._valueLabel(net, "kr", center + barWidth / 2 + 1, ny - 5, "net") +
-        '<text class="x-label" x="' + center.toFixed(1) + '" y="108">' + this._monthLabel(row.month) + '</text></g>';
-    }).join("");
-    return '<svg viewBox="0 0 360 118" role="img"><line class="baseline" x1="22" y1="86" x2="338" y2="86"></line>' + bars + '</svg>';
-  }
-
-  _priceChart(rows) {
-    const gross = rows.map((row) => this._number(row.avg_price_gross_sek_kwh));
-    const net = rows.map((row) => this._number(row.avg_price_net_sek_kwh));
-    const values = [...gross, ...net].filter((value) => value !== null);
-    const max = Math.max(...values, 1);
-    const y = (value) => 84 - ((value ?? 0) / max) * 58;
-    const path = (series) => series.map((value, index) =>
-      (index === 0 ? "M " : "L ") + this._x(index, rows.length).toFixed(1) + " " + y(value).toFixed(1)
-    ).join(" ");
-    const points = (series, className, label, offset) => series.map((value, index) => {
-      if (value === null) return "";
-      const x = this._x(index, rows.length);
-      const py = y(value);
-      return '<circle class="point ' + className + '" cx="' + x.toFixed(1) + '" cy="' + py.toFixed(1) +
-        '" r="3.5"><title>' + this._month(rows[index].month) + ' ' + label + ': ' +
-        this._format(value, 3) + ' kr/kWh</title></circle>' +
-        this._valueLabel(value, "", x, py + offset, className);
-    }).join("");
-    const labels = rows.map((row, index) =>
-      '<text class="x-label" x="' + this._x(index, rows.length).toFixed(1) + '" y="108">' +
-      this._monthLabel(row.month) + '</text>'
-    ).join("");
-    return '<svg viewBox="0 0 360 118" role="img"><line class="baseline" x1="22" y1="86" x2="338" y2="86"></line>' +
-      '<path class="line gross" d="' + path(gross) + '"></path>' +
-      '<path class="line net" d="' + path(net) + '"></path>' +
-      points(gross, "gross", "brutto", -7) + points(net, "net", "netto", 13) + labels + '</svg>';
+    const height = kind === "energy" ? 125 : kind === "cost" ? 167 : 152;
+    const keys = new Set(columns.flatMap(col => Object.keys(col.series)));
+    const legend = kind === "energy" ? "" : '<span class="legend">' + [...keys].map(key =>
+      '<span><i class="' + key + '"></i> ' + labels[key] + '</span>').join("") + '</span>';
+    const chart = '<div class="scroll" tabindex="0" aria-label="' + title + '"><svg style="min-width:' + width + 'px" viewBox="0 0 ' +
+      width + ' ' + height + '" role="img" aria-label="' + title + '"><line class="baseline" x1="0" y1="' +
+      y(0) + '" x2="' + width + '" y2="' + y(0) + '"/>' + marks + '</svg></div>';
+    const basis = kind !== "energy" && columns.some(c => c.ce) ? t(" · CE inkl. moms", " · CE incl. VAT") : "";
+    return this._panel(title, unit + basis, legend, chart);
   }
 
   _panel(title, subtitle, legend, chart) {
@@ -738,30 +1003,19 @@ class EnergyInsightsHistoryCard extends HTMLElement {
   _render() {
     if (!this.shadowRoot || !this._config) return;
     const entity = energyInsightsEntity(this._hass, this._config.statistics_entity);
-    const rows = Array.isArray(entity?.attributes?.monthly_history)
-      ? entity.attributes.monthly_history
-      : [];
-
+    const attrs = entity?.attributes || {};
+    const rows = this._months(attrs);
+    this._monthKey = this._currentMonth(attrs);
+    const t = this._t.bind(this);
     const body = rows.length
-      ? this._panel("Förbrukning per månad", "kWh", "", this._barChart(rows, "energy_kwh", "kWh")) +
-        this._panel(
-          "Elkostnad per månad",
-          "SEK",
-          '<span class="legend"><i class="gross"></i>Brutto <i class="net"></i>Netto</span>',
-          this._costChart(rows)
-        ) +
-        this._panel(
-          "Genomsnittspris per månad",
-          "SEK/kWh",
-          '<span class="legend"><i class="gross"></i>Brutto <i class="net"></i>Netto</span>',
-          this._priceChart(rows)
-        )
-      : '<div class="empty"><ha-icon icon="mdi:chart-line-variant"></ha-icon><strong>Ingen månadshistorik ännu</strong>' +
-        '<span>Energy Insights väntar på Recorder-data.</span></div>';
-
+      ? this._chart(rows, "energy", t("Förbrukning per månad", "Monthly consumption"), "kWh") +
+        this._chart(rows, "cost", t("Elkostnad per månad", "Monthly cost"), "kr") +
+        this._chart(rows, "price", t("Genomsnittspris per månad", "Monthly average price"), "kr/kWh")
+      : '<div class="empty"><ha-icon icon="mdi:chart-line-variant"></ha-icon><strong>' +
+        t("Ingen månadshistorik ännu", "No monthly history yet") + '</strong></div>';
     const scope = rows.length
-      ? rows.length + ' månader · från ' + this._fullMonth(rows[0].month)
-      : 'Ingen historik ännu';
+      ? rows.length + t(" mån · från ", " mo · from ") + this._fullMonth(rows[0].month) + (rows.length > 2 ? t(" · Bläddra i sidled", " · Scroll sideways") : "")
+      : t("Ingen historik ännu", "No history yet");
 
     const embedded = Boolean(this._config.embedded);
     const outerOpen = embedded ? '<div class="history-embedded">' : '<ha-card class="history-card">';
@@ -769,10 +1023,10 @@ class EnergyInsightsHistoryCard extends HTMLElement {
     const header = embedded
       ? ''
       : '<header class="history-head"><div><span class="eyebrow">Energy Insights</span><h2>' +
-        this._config.title + '</h2></div><span class="row-count">' + rows.length + ' mån</span></header>';
+        this._escape(this._config.title || t("Månadshistorik", "Monthly history")) + '</h2></div><span class="row-count">' + rows.length + t(" mån", " mo") + '</span></header>';
 
     this.shadowRoot.innerHTML = '<style>' +
-      ':host{display:block;color:var(--primary-text-color);--ei-accent:var(--primary-color,#03a9f4);--ei-success:var(--success-color,#43a047)}' +
+      ':host{display:block;container-type:inline-size;color:var(--primary-text-color);--ei-accent:var(--primary-color,#03a9f4);--ei-success:var(--success-color,#43a047)}' +
       '*{box-sizing:border-box}.history-card{padding:20px;border-radius:var(--ha-card-border-radius,24px);overflow:hidden;background:radial-gradient(circle at 100% 0%,color-mix(in srgb,var(--ei-accent) 10%,transparent),transparent 32%),var(--card-background-color)}.history-embedded{display:block}' +
       '.history-head{display:flex;align-items:end;justify-content:space-between;gap:12px;margin-bottom:14px}.history-head div{display:grid;gap:2px}.eyebrow{font-size:10px;font-weight:800;letter-spacing:.11em;text-transform:uppercase;color:var(--ei-accent)}h2{margin:0;font-size:21px;line-height:1.05}.row-count{font-size:10px;color:var(--secondary-text-color)}' +
       '.history-grid{display:grid;gap:12px}.history-panel{padding:14px 14px 8px;border:1px solid color-mix(in srgb,var(--divider-color) 82%,transparent);border-radius:18px;background:color-mix(in srgb,var(--primary-text-color) 1.8%,transparent)}' +
@@ -780,7 +1034,23 @@ class EnergyInsightsHistoryCard extends HTMLElement {
       'svg{display:block;width:100%;height:auto;margin-top:6px;overflow:visible}.baseline{stroke:var(--divider-color);stroke-width:1}.bar.primary,.bar.gross{fill:var(--ei-accent)}.bar.net{fill:var(--ei-success)}.bar{opacity:.78}.x-label{fill:var(--secondary-text-color);font-size:7.5px;text-anchor:middle}.value-label{fill:var(--primary-text-color);font-size:7.5px;font-weight:700;text-anchor:middle}.value-label.gross{fill:var(--ei-accent)}.value-label.net{fill:var(--ei-success)}.line{fill:none;stroke-width:2.3;stroke-linejoin:round;stroke-linecap:round}.line.gross{stroke:var(--ei-accent)}.line.net{stroke:var(--ei-success)}.point.gross{fill:var(--ei-accent)}.point.net{fill:var(--ei-success)}' +
       '.history-footer{display:flex;align-items:center;gap:6px;margin-top:12px;padding-top:10px;border-top:1px solid color-mix(in srgb,var(--divider-color) 80%,transparent);color:var(--secondary-text-color);font-size:9px;font-weight:650}.history-footer ha-icon{--mdc-icon-size:12px;color:var(--ei-accent)}' +
       '.empty{min-height:130px;display:grid;place-items:center;align-content:center;gap:6px;text-align:center;color:var(--secondary-text-color)}.empty ha-icon{color:var(--ei-accent);--mdc-icon-size:28px}.empty strong{color:var(--primary-text-color)}.empty span{font-size:11px}' +
-      '@media(max-width:430px){.history-card{padding:15px}.history-panel{padding:12px 10px 6px}.panel-head{flex-direction:column}.legend{margin-top:2px}.value-label{font-size:7px}.x-label{font-size:7px}}' +
+      '@container(max-width:430px){.history-card{padding:15px}.history-panel{padding:12px 10px 6px}.panel-head{flex-direction:column}.legend{margin-top:2px}.value-label{font-size:7px}.x-label{font-size:7px}}' +
+      `
+        ha-card{display:block}
+        .history-panel{min-width:0}
+        .panel-head,.legend{flex-wrap:wrap}
+        .legend i.retail,.legend i.average{background:var(--ei-accent)}
+        .legend i.grid{background:var(--ei-success)}
+        .legend i.tax{background:var(--warning-color,#ed9a32)}
+        .scroll{overflow-x:auto;direction:rtl}
+        svg{direction:ltr;overflow:hidden;max-height:200px}
+        .bar.retail,.bar.average,.point.average{fill:var(--ei-accent)}
+        .bar.grid{fill:var(--ei-success)}
+        .bar.tax{fill:var(--warning-color,#ed9a32)}
+        .line.average{stroke:var(--ei-accent)}
+        .source,.x-label,.value-label{font-size:11px}
+        .source{fill:var(--primary-text-color);text-anchor:middle;font-weight:600}
+      ` +
       '</style>' + outerOpen + header + '<div class="history-grid">' +
       body + '</div><footer class="history-footer"><ha-icon icon="mdi:calendar-range"></ha-icon><span>' +
       scope + '</span></footer>' + outerClose;

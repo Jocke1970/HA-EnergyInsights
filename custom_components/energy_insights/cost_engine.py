@@ -300,11 +300,45 @@ def calculate_day(history, day: date, tz, energy, prices, *, until=None, saved=N
 def _amount(value, places="0.01"):
     if value is None:
         return None
-    return float(value.quantize(D(places), rounding=ROUND_HALF_UP))
+    return float(value.quantize(D(places), rounding=ROUND_HALF_UP) or 0)
 
 
 def _read(value):
     return None if value is None else D(value)
+
+
+def _display_amounts(parts, billed, factor, total_sek):
+    """Balance whole öre against the rounded total, even for signed discounts."""
+    raw = {k: v * factor for k, v in parts.items() if v is not None}
+    rounded = {k: v.quantize(D("0.01"), rounding=ROUND_HALF_UP) for k, v in raw.items()}
+    if total_sek is not None:
+        target = total_sek.quantize(D("0.01"), rounding=ROUND_HALF_UP)
+        delta = int((target - sum(rounded.values())) * 100)
+        direction = D("0.01") if delta > 0 else D("-0.01")
+        order = sorted(raw, key=lambda k: raw[k] - rounded[k], reverse=delta > 0)
+        for key in order[: abs(delta)]:
+            rounded[key] += direction
+
+    def subtotal(keys):
+        return _amount(total(rounded.get(k) for k in keys))
+
+    grid = ("transfer", "grid_fixed", "demand")
+    variable = total(parts[k] for k in VARIABLE)
+    return {
+        "items": {k: _amount(rounded.get(k)) for k in parts},
+        "retail": subtotal(("supply", "markup", "retail_fixed")),
+        "grid": subtotal(grid),
+        "grid_with_tax": subtotal((*grid, "tax")),
+        "fixed": subtotal(FIXED),
+        "variable": subtotal(VARIABLE),
+        "total": _amount(total_sek),
+        "average": _amount(total_sek / billed, "0.000001")
+        if billed and total_sek is not None
+        else None,
+        "marginal": _amount(variable * factor / billed, "0.000001")
+        if billed and variable is not None
+        else None,
+    }
 
 
 def summarize(days, *, full_month_fixed=None, forecast_days=None):
@@ -345,31 +379,33 @@ def summarize(days, *, full_month_fixed=None, forecast_days=None):
     ):
         accrued = sum(D(d["net"][k]) for d in completed for k in VARIABLE)
         forecast = full_month_fixed + GROSS * accrued * forecast_days / len(completed)
+    inclusive = _display_amounts(parts, billed, GROSS, gross)
+    exclusive = _display_amounts(parts, billed, D(1), net_total)
+    # Display VAT as the exact difference between the two displayed totals.
+    vat = (
+        None
+        if gross is None
+        else gross.quantize(D("0.01"), rounding=ROUND_HALF_UP)
+        - net_total.quantize(D("0.01"), rounding=ROUND_HALF_UP)
+    )
     return {
+        "breakdown": {"gross": inclusive, "net": exclusive},
         "status": status,
         "vat_percent": int(VAT * 100),
         "currency": "SEK",
-        "total_sek": _amount(gross),
-        "retail_net_sek": _amount(
-            total(parts[k] for k in ("supply", "markup", "retail_fixed"))
-        ),
-        "grid_net_sek": _amount(
-            total(parts[k] for k in ("transfer", "grid_fixed", "demand"))
-        ),
-        "energy_tax_sek": _amount(parts["tax"]),
-        "vat_sek": _amount(product(net_total, VAT)),
-        "components_net_sek": {key: _amount(v) for key, v in parts.items()},
-        "fixed_gross_sek": _amount(product(fixed, GROSS)),
-        "variable_gross_sek": _amount(product(variable, GROSS)),
+        "total_sek": inclusive["total"],
+        "retail_net_sek": exclusive["retail"],
+        "grid_net_sek": exclusive["grid"],
+        "energy_tax_sek": exclusive["items"]["tax"],
+        "vat_sek": _amount(vat),
+        "components_net_sek": exclusive["items"],
+        "fixed_gross_sek": inclusive["fixed"],
+        "variable_gross_sek": inclusive["variable"],
         "full_month_fixed_gross_sek": _amount(full_month_fixed),
         "measured_kwh": _amount(measured, "0.000001"),
         "billed_kwh": _amount(billed, "0.000001"),
-        "average_sek_kwh": _amount(gross / billed, "0.000001")
-        if billed and gross is not None
-        else None,
-        "marginal_sek_kwh": _amount(variable * GROSS / billed, "0.000001")
-        if billed and variable is not None
-        else None,
+        "average_sek_kwh": inclusive["average"],
+        "marginal_sek_kwh": inclusive["marginal"],
         "forecast_month_sek": _amount(forecast),
         "forecast_status": "estimated" if forecast is not None else None,
         "forecast_completed_days": len(completed) if forecast_days else None,

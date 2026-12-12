@@ -1,6 +1,6 @@
 # Roadmap — full electricity cost engine
 
-2026-12-12 — Development version `2026.12.0b2` builds on HACS prerelease `2026.12.0b1`. No b2 release approved.
+2026-12-12 — Development version `2026.12.0b3` builds on HACS prerelease `2026.12.0b2`. No b3 release approved.
 
 ## Scope and principles
 
@@ -31,13 +31,15 @@
 - [x] Separate provisional and invoiced monthly rates. Accrue fixed fees per local calendar day and project full-month charges.
 - [x] Versioned daily costs with provenance, restart recovery, historical backfill and explicit recalculation revisions.
 - [x] Expose costs, averages, quality, coverage and forecast inputs as statistics sensor attributes. Clarify billing labels and conditionally display relevant fields.
-- [ ] Verify b2 on an approved HACS prerelease, reconcile a complete bill and check the external YAML source definitions before any future combination.
+- [x] Maintainer reviewed b2 on Raspberry Pi with CE enabled, incomplete terms, Recorder, external sensors and monthly history. See [runtime observations](HANDOFF.md#b2-runtime-observations).
+- [ ] Investigate coverage gaps and differing energy readings, verify a live restart, measure computation time and Recorder load, and check external YAML before any future combination.
 
 ### b3 — dashboard
-- [ ] Compact existing hero, MTD cost and full-month cost forecast with fixed fees counted once; provisional status.
-- [ ] Collapsed cost breakdown (retail/grid/tax/VAT), contract/source status, monthly history.
-- [ ] Preserve old configuration and legacy view; synchronized backend/card/loader/manifest versions.
-- [ ] Compare costs to actual bills once available; tenant allocation is not the whole-property invoice.
+- [x] Preserve the compact card, automatic IDs, original sources when disabled and labelled fallback on incomplete input. Distinguish estimated and calculated totals. Limit projections to the current month.
+- [x] Provide balanced VAT-inclusive and exclusive breakdowns, contract details and quality diagnostics in Swedish and English.
+- [x] Render three monthly charts with signed stacks from cached daily history, separate cost sources and explicit coverage. Preserve expansion and VAT state on sensor refresh.
+- [x] Exercise rounding, gaps, revisions, long histories and frontend modes. Synchronize backend, card, loader and manifest versions.
+- [ ] Validate an approved b3 prerelease on live HA, including mobile layout and cache refresh. Compare costs with actual bills and the tenant allocation.
 
 ### b4 — archive and legacy cleanup
 - [ ] Coordinate prepared HA_Garaget/dev migration to /config/energy_insights/el_manadsarkiv.csv.
