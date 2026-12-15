@@ -34,7 +34,7 @@
       },
       "reconfigure": {
         "title": "Konfigurera om Energy Insights",
-        "description": "Ändra vilka källsensorer Energy Insights använder.",
+        "description": "Ändra källsensorer eller hantera avtal. Välj en avtalsåtgärd i taget.",
         "data": {
           "energy_total": "Kumulativ energi",
           "power": "Momentan effekt",
@@ -45,23 +45,25 @@
           "current_month_cost_net": "Nettokostnad innevarande månad",
           "history_start": "Historik startar",
           "price_net": "Nordpoolpris netto",
-          "add_contracts": "Lägg till avtalsvillkor (valfritt)",
+          "add_contracts": "Lägg till ny avtalsversion",
           "cost_engine": "Aktivera kostnadsmotorn",
-          "recalculate_month": "Räkna om en sparad månad (valfritt)"
+          "recalculate_month": "Räkna om en sparad månad (valfritt)",
+          "correct_contract": "Komplettera eller korrigera befintlig avtalsversion"
         },
         "data_description": {
-          "add_contracts": "Välj vilka villkor du vill registrera. Lämna tomt för att behålla nuvarande villkor.",
+          "add_contracts": "Välj avsnitt för nya villkor med nytt startdatum. Lämna tomt vid rättelse.",
           "cost_engine": "Använd kostnadsmotorns totalsumma i kortet när underlaget räcker. Befintliga kostnadssensorer finns kvar som reserv.",
-          "recalculate_month": "Välj ett datum i månaden för att skapa en ny beräkningsversion med tillgängliga mätdata. Tidigare version bevaras. Lämna tomt i normala fall."
+          "recalculate_month": "Välj ett datum i månaden för att skapa en ny beräkningsversion med tillgängliga mätdata. Tidigare version bevaras. Lämna tomt i normala fall.",
+          "correct_contract": "Välj ett avsnitt och sedan ett sparat datum. Du får granska berörda månader före sparandet."
         }
       },
       "retail": {
         "title": "Elhandel",
-        "description": "Sparade startdatum • {dates}\n\nAnge alla kända villkor för det nya datumet. Tomma fält betyder okänt. Ange 0 för noll. Ange fast elpris endast för fastprisavtal. Månadsmedelspot är ett tidsvägt områdespris. Ange även hur rörlig kostnad ska beräknas. Välj daterat belopp och ange 0 om kostnaden saknas enligt avtalet.",
+        "description": "Sparade datum • {dates}\n\n✎ markerar versionen du rättar. Startdatumet är då låst. Tomma fält betyder okänt. Ange 0 för noll. Ange fast elpris endast för fastprisavtal. Månadsmedelspot är ett tidsvägt områdespris. Ange även hur rörlig kostnad ska beräknas. Välj daterat belopp och ange 0 om kostnaden saknas enligt avtalet.",
         "data": {
           "effective_from": "Gäller från och med",
           "provider": "Företag",
-          "vat_basis": "Moms för angivna belopp",
+          "vat_basis": "Momsgrund för avtalets belopp",
           "monthly_fee_sek": "Fast avgift (kr/månad)",
           "price_model": "Prismodell",
           "fixed_price_sek_kwh": "Fast elpris (kr/kWh)",
@@ -69,15 +71,18 @@
           "price_entity": "Extern prissensor",
           "annual_fee_sek": "Fast årsavgift i stället för månadsavgift (kr/år)",
           "variable_mode": "Separat rörlig elhandelskostnad",
-          "variable_sek_kwh": "Daterad rörlig kostnad (kr/kWh)"
+          "variable_sek_kwh": "Daterad rörlig kostnad (kr/kWh)",
+          "price_vat_basis": "Momsgrund för spotpriskällan"
         },
         "data_description": {
-          "price_entity": "Ange ett rent spotpris utan påslag eller skatt. Momsvalet gäller även spotpriset."
+          "price_entity": "Välj en spotprissensor utan påslag eller energiskatt.",
+          "vat_basis": "Gäller manuella priser, även preliminära och fakturerade månadspriser, påslag, rörliga kostnader och fasta avgifter.",
+          "price_vat_basis": "Gäller endast sensorns spotpris och automatiskt månadsmedel. Lämna tomt för att följa avtalets momsgrund som i b6."
         }
       },
       "grid": {
         "title": "Elnät",
-        "description": "Sparade startdatum • {dates}\n\nAnge alla kända villkor för det nya datumet. Tomma fält betyder okänt. Ange 0 för noll. Lämna frågan om effektavgift tom om du är osäker. Tidsfönstret gäller effekt och det alternativa överföringspriset. Utan begränsningar gäller alla timmar. Bara direktavtal använder egna effekttoppar.",
+        "description": "Sparade datum • {dates}\n\n✎ markerar versionen du rättar. Startdatumet är då låst. Tomma fält betyder okänt. Ange 0 för noll. Lämna frågan om effektavgift tom om du är osäker. Tidsfönstret gäller effekt och det alternativa överföringspriset. Utan begränsningar gäller alla timmar. Bara direktavtal använder egna effekttoppar.",
         "data": {
           "effective_from": "Gäller från och med",
           "provider": "Företag",
@@ -101,7 +106,7 @@
       },
       "billing": {
         "title": "Debiteringsavtal",
-        "description": "Sparade startdatum • {dates}\n\nAnge alla kända villkor för det nya datumet. Tomma fält betyder okänt. Ange 0 för noll. Ange antingen andel eller avtalat månadsbelopp för varje fast avgift. Utgå från avtalet med den som fakturerar. Avtalade belopp anges inklusive moms. Eget abonnemang innebär hela avgiften och hela förbrukningen.",
+        "description": "Sparade datum • {dates}\n\n✎ markerar versionen du rättar. Startdatumet är då låst. Tomma fält betyder okänt. Ange 0 för noll. Ange antingen andel eller avtalat månadsbelopp för varje fast avgift. Utgå från avtalet med den som fakturerar. Avtalade belopp anges inklusive moms. Eget abonnemang innebär hela avgiften och hela förbrukningen.",
         "data": {
           "effective_from": "Gäller från och med",
           "mode": "Debiteringsform",
@@ -116,7 +121,7 @@
       },
       "monthly": {
         "title": "Månadspriser och fakturauppgifter",
-        "description": "Sparade datum • {dates}\n\nFrivilliga uppgifter från valt datum inom månaden. Ange elpriset före separat påslag och rörlig kostnad. Använd elhandelns momsval. Komplettera samma datum med enbart nya värden. Nya månadsuppgifter kan skapa en ny beräkningsrevision.",
+        "description": "Sparade datum • {dates}\n\n✎ markerar versionen du rättar. Startdatumet är då låst. Ange pris före separata avgifter från valt datum inom månaden. Elpris och rörliga kostnader följer avtalets momsgrund. Fakturerat belopp har företräde. Använd rättelse för att komplettera ett sparat datum.",
         "data": {
           "effective_from": "Gäller från och med",
           "preliminary_sek_kwh": "Preliminärt pris (kr/kWh)",
@@ -128,11 +133,27 @@
       },
       "tax": {
         "title": "Energiskatt",
-        "description": "Sparade startdatum • {dates}\\n\\nVälj nedsättning endast för berättigade hushåll. Manuellt belopp efter eventuellt avdrag gäller till årets slut.",
+        "description": "Sparade datum • {dates}\n\n✎ markerar versionen du rättar. Startdatumet är då låst. Välj nedsättning endast för berättigade hushåll. Manuellt belopp efter eventuellt avdrag gäller till årets slut.",
         "data": {
           "effective_from": "Gäller från och med",
           "tax_mode": "Skattesats",
           "tax_sek_kwh": "Manuell skatt exklusive moms (kr/kWh)"
+        }
+      },
+      "select_version": {
+        "title": "Välj version att rätta",
+        "description": "Välj det sparade startdatumet. Nästa formulär visar de sparade uppgifterna med låst datum.",
+        "data": {
+          "schedule": "Avsnitt",
+          "effective_from": "Befintligt startdatum"
+        }
+      },
+      "confirm_correction": {
+        "title": "Bekräfta rättelse",
+        "description": "Du rättar avtalsversionen som gäller från **{date}**. Startdatumet ligger kvar.\n\nBerörda månader hittills • **{months}**\n\nVarje berörd månad får en ny beräkningsrevision. Tidigare avtalsuppgifter och beräkningar sparas. Totaler kan saknas tills perioden räknats om med tillgänglig historik. Även framtida perioder följer de rättade villkoren så länge de gäller. CSV-arkivet påverkas inte.",
+        "data": {
+          "schedule": "Avsnitt",
+          "confirm": "Jag bekräftar rättelsen och dess historiska konsekvenser"
         }
       }
     },
@@ -140,7 +161,8 @@
       "single_instance_allowed": "Endast en Energy Insights-instans kan konfigureras.",
       "reconfigure_successful": "Energy Insights har konfigurerats om.",
       "invalid_contract_history": "Det går inte att läsa avtalshistoriken. Inga ändringar har sparats.",
-      "configuration_changed": "Inställningarna har ändrats under tiden. Starta om konfigureringen."
+      "configuration_changed": "Inställningarna har ändrats under tiden. Starta om konfigureringen.",
+      "no_versions": "Det finns inga sparade versioner i avsnittet. Lägg till en ny version först."
     },
     "error": {
       "entity_not_found": "Entiteten finns inte i Home Assistant.",
@@ -148,8 +170,14 @@
       "invalid_retail": "Kontrollera prismodell och belopp. Ange antingen månadsavgift eller årsavgift.",
       "invalid_grid": "Kontrollera avgifter, tidsfönster och effektvillkor. Ange högst en fast avgift.",
       "invalid_billing": "Ange 0–100 % eller ett belopp på minst noll per avgift. Fyll inte i båda fälten för samma avgift.",
-      "invalid_monthly": "Kontrollera månadsuppgifterna. Komplettera bara med nya värden.",
-      "invalid_tax": "Ange ett manuellt belopp på minst noll."
+      "invalid_monthly": "Kontrollera månadsbeloppen och att fastighetens effektavgift inte är negativ.",
+      "invalid_tax": "Ange ett manuellt belopp på minst noll.",
+      "choose_one_action": "Välj enbart rättelse eller nytt avtal. Rättelse skapar automatiskt berörda revisioner.",
+      "use_correction": "Datumet finns redan. Välj att komplettera eller korrigera befintlig version i Omkonfigurera.",
+      "invalid_version": "Välj ett sparat datum. Startdatumet för en rättelse är låst.",
+      "no_changes": "Ingen uppgift har ändrats.",
+      "confirmation_required": "Bekräfta ändringens historiska konsekvenser för att spara.",
+      "periods_changed": "Månaderna har ändrats. Granska dem och bekräfta igen."
     }
   },
   "entity": {
@@ -225,6 +253,13 @@
       "options": {
         "yes": "Ja",
         "no": "Nej"
+      }
+    },
+    "price_vat_basis": {
+      "options": {
+        "contract": "Följ avtalets momsgrund",
+        "included": "Inklusive moms",
+        "excluded": "Exklusive moms"
       }
     }
   },

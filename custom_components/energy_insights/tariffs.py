@@ -9,18 +9,39 @@ from .contracts import PriceModel, active_on
 from .cost_intervals import ordered
 
 
-def area_sources(history, day):
+def _month_retail(history, day):
     """Include the whole local month even when the agreement starts mid-month."""
     first = day.replace(day=1)
     contracts = [active_on(history.retail, first)]
     contracts.extend(
         r for r in history.retail if r.effective_from.replace(day=1) == first
     )
+    return contracts
+
+
+def area_sources(history, day):
     return {
         r.price_entity
-        for r in contracts
+        for r in _month_retail(history, day)
         if r and r.price_entity and r.price_model == PriceModel.MONTHLY_AVERAGE_SPOT
     }
+
+
+def compatible_price(history, day, source, item):
+    """Recorder values are raw. Service integrals may already include VAT.
+
+    Keep b6 behavior without an explicit override. For explicitly configured
+    inputs, prefer Recorder over an unlabelled or incompatible service result.
+    """
+    if item.get("origin") != "nordpool":
+        return True
+    return all(
+        r.price_vat_basis is None or r.price_vat_basis == item.get("vat_basis")
+        for r in _month_retail(history, day)
+        if r
+        and r.price_model == PriceModel.MONTHLY_AVERAGE_SPOT
+        and r.price_entity == source
+    )
 
 
 def price_integral(prices, start, end):

@@ -750,7 +750,12 @@ class EnergyInsightsCoordinator(DataUpdateCoordinator[EnergyInsightsData]):
                 # A conflicting overlap cannot be used for cost calculations.
                 integral = None
             if integral and integral["seconds"] == stop - first:
-                cache["integral"] = {**integral, "start": first, "origin": "nordpool"}
+                cache["integral"] = {
+                    **integral,
+                    "start": first,
+                    "origin": "nordpool",
+                    "vat_basis": "included" if config["vat_rate"] else "excluded",
+                }
         if not values:
             return day.isoformat(), None, "No quarter-hour values returned"
 

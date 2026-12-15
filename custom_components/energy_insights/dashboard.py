@@ -4,7 +4,7 @@ from calendar import monthrange
 from collections import defaultdict
 from datetime import date
 
-from .contracts import active_on
+from .contracts import PriceModel, active_on
 from .cost_engine import bounds, summarize
 
 
@@ -20,6 +20,11 @@ def contract_details(history, day):
         "fuse_ampere": grid.fuse_ampere if grid else None,
         "billing_mode": billing.mode if billing else None,
     }
+    if retail:
+        details["vat_basis"] = retail.vat_basis
+        if retail.price_model in (PriceModel.SPOT, PriceModel.MONTHLY_AVERAGE_SPOT):
+            details["price_vat_basis"] = retail.sensor_basis
+            details["price_vat_inherited"] = retail.price_vat_basis is None
     if any(v is not None for v in details.values()):
         return {"as_of": day.isoformat(), **details}
     return None

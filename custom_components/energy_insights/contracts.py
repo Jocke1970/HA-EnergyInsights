@@ -73,6 +73,14 @@ class RetailContract:
     annual_fee_sek: Decimal | None = None
     variable_mode: VariableMode | None = None
     variable_sek_kwh: Decimal | None = None
+    price_vat_basis: VatBasis | None = None
+
+    @property
+    def sensor_basis(self) -> VatBasis | None:
+        """Preserve the single-basis interpretation of b6 when unset."""
+        return (
+            self.price_vat_basis if self.price_vat_basis is not None else self.vat_basis
+        )
 
     def __post_init__(self):
         _number(self.variable_sek_kwh, "variable_sek_kwh", signed=True)
@@ -281,6 +289,27 @@ class ContractHistory:
                 return replace(self, **{name: (*getattr(self, name), record)})
         raise ValueError("Unknown contract type")
 
+    def correct(self, name, effective_from, replacement):
+        """Return a new active schedule, keeping the selected date immutable."""
+        if (
+            name not in SCHEDULES
+            or not isinstance(replacement, SCHEDULES[name])
+            or replacement.effective_from != effective_from
+        ):
+            raise ValueError("Invalid replacement")
+        rows = getattr(self, name)
+        if not any(row.effective_from == effective_from for row in rows):
+            raise ValueError("Unknown version")
+        return replace(
+            self,
+            **{
+                name: tuple(
+                    replacement if row.effective_from == effective_from else row
+                    for row in rows
+                )
+            },
+        )
+
     def to_dict(self) -> dict[str, Any]:
         """Serialize for config entry storage without floating point conversion."""
 
@@ -378,6 +407,7 @@ def _parse_record(name: str, data: dict[str, Any]):
         ("price_model", PriceModel),
         ("variable_mode", VariableMode),
         ("vat_basis", VatBasis),
+        ("price_vat_basis", VatBasis),
         ("mode", BillingMode),
         ("tax_mode", TaxMode),
     ):
@@ -418,6 +448,8 @@ def record_from_form(name: str, data: dict[str, str | None]):
     values: dict[str, Any] = {
         key: value.strip() for key, value in data.items() if value and value.strip()
     }
+    if name == "retail" and values.get("price_vat_basis") == "contract":
+        values.pop("price_vat_basis")
     if name == "grid":
         for key in (
             "fuse_ampere",

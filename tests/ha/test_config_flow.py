@@ -339,3 +339,402 @@ class ConfigFlowTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(terms.grid[0].interval_minutes, 15)
         self.assertIs(terms.grid[0].weekdays_only, False)
         self.assertEqual(ContractHistory.from_dict(terms.to_dict()), terms)
+
+    async def correction_entry(self):
+        h = ContractHistory()
+        for name, fields in [
+            (
+                "retail",
+                {
+                    "provider": "Example",
+                    "price_model": "monthly_average_spot",
+                    "vat_basis": "excluded",
+                    "markup_sek_kwh": "-0.010",
+                    "annual_fee_sek": "32.50",
+                    "variable_mode": "latest",
+                },
+            ),
+            (
+                "grid",
+                {
+                    "demand_charge_applies": "yes",
+                    "interval_minutes": "15",
+                    "peak_count": "3",
+                    "one_peak_per_day": "no",
+                    "window_start": "0",
+                    "weekdays_only": "yes",
+                    "window_end": "8",
+                    "fuse_ampere": "16",
+                },
+            ),
+            (
+                "billing",
+                {
+                    "mode": "submeter",
+                    "measured_energy_share_percent": "100",
+                    "retail_fixed_percent": "0",
+                    "grid_fixed_percent": "0",
+                    "demand_fixed_percent": "0",
+                },
+            ),
+            (
+                "monthly",
+                {
+                    "invoiced_variable_sek_kwh": "0.043",
+                    "preliminary_variable_sek_kwh": "0.038",
+                },
+            ),
+            ("tax", {"tax_mode": "manual", "tax_sek_kwh": "0.30"}),
+        ]:
+            h = h.append(cf.record_from_form(name, DATE | fields))
+        h = h.append(
+            cf.record_from_form(
+                "retail", {"effective_from": "2027-03-01", "price_model": "fixed"}
+            )
+        )
+        data = h.to_dict()
+        for row in data["retail"]:
+            row.pop("price_vat_basis")
+        return await self.add_entry(
+            dict(
+                SOURCES,
+                cost_engine=True,
+                contract_history=data,
+                cost_revisions={"2026-12": 2, "2027-03": 5},
+                cost_net_total="sensor.legacy",
+            )
+        )
+
+    async def start_correction(self, entry, name):
+        flow = self.flow(entry)
+        form = await flow.async_step_reconfigure()
+        version = await flow.async_step_reconfigure(
+            form["data_schema"](dict(SOURCES, cost_engine=True, correct_contract=name))
+        )
+        self.assertEqual(version["step_id"], "select_version")
+        if name == "retail" and len(entry.data["contract_history"]["retail"]) > 1:
+            self.assertEqual(
+                version["data_schema"].schema["effective_from"].config["options"],
+                ["2027-03-01", "2026-12-01"],
+            )
+        form = await flow.async_step_select_version(version["data_schema"](DATE))
+        self.assertEqual(form["step_id"], name)
+        self.assertIn("2026-12-01", form["description_placeholders"]["dates"])
+        self.assertFalse(form["last_step"])
+        return flow, form
+
+    @staticmethod
+    def suggested(form):
+        return {
+            key.schema: key.description["suggested_value"]
+            for key in form["data_schema"].schema
+            if key.description and "suggested_value" in key.description
+        }
+
+    async def test_complete_retail_atomically_and_reload_audit(self):
+        entry = await self.correction_entry()
+        original = dict(entry.data)
+        old = original["contract_history"]["retail"][0].copy()
+        flow, form = await self.start_correction(entry, "retail")
+        data = self.suggested(form)
+        self.assertEqual(data["markup_sek_kwh"], "-0.010")
+        self.assertNotIn("price_entity", data)
+        data.update(price_entity="sensor.example_area", price_vat_basis="included")
+        from homeassistant import data_entry_flow
+
+        schema, visible = data_entry_flow._strip_hidden_fields(
+            form["data_schema"], data
+        )
+        with patch(
+            "homeassistant.util.dt.now", return_value=datetime(2027, 4, 3, tzinfo=UTC)
+        ):
+            review = await flow.async_step_retail(schema(visible))
+            self.assertEqual(review["step_id"], "confirm_correction")
+            self.assertEqual(
+                review["description_placeholders"]["months"],
+                "2026-12, 2027-01, 2027-02",
+            )
+            self.assertEqual(entry.data, original)
+            self.reload.assert_not_called()
+            result = await flow.async_step_confirm_correction(
+                review["data_schema"]({"confirm": True})
+            )
+        self.assertEqual(result["reason"], "reconfigure_successful")
+        self.reload.assert_called_once_with(entry.entry_id)
+        self.assertEqual(
+            entry.data["cost_revisions"],
+            {"2026-12": 3, "2027-01": 1, "2027-02": 1, "2027-03": 5},
+        )
+        self.assertEqual(entry.data["contract_corrections"][0]["previous"], old)
+        self.assertEqual(
+            entry.data["contract_corrections"][0]["previous_revisions"],
+            {"2026-12": 2, "2027-01": 0, "2027-02": 0},
+        )
+        self.assertEqual(
+            entry.data["contract_history"]["retail"][0],
+            old
+            | {"price_entity": "sensor.example_area", "price_vat_basis": "included"},
+        )
+        self.assertEqual(original["contract_history"]["retail"][0], old)
+        self.assertEqual(entry.data["cost_net_total"], "sensor.legacy")
+        for key in ("correct_contract", "confirm", "schedule", "add_contracts"):
+            self.assertNotIn(key, entry.data)
+        self.hass.bus.async_fire(EVENT_HOMEASSISTANT_FINAL_WRITE)
+        await self.hass.async_block_till_done()
+        fresh = ConfigEntries(self.hass, {})
+        await fresh.async_initialize()
+        restored = fresh.async_get_known_entry(entry.entry_id)
+        self.assertEqual(restored.data, entry.data)
+        self.assertEqual(restored.options["selected_period"], "2026-12")
+
+    async def test_all_prefilled_and_corrected_without_losing_omitted_values(self):
+        entry = await self.correction_entry()
+        cases = [
+            (
+                "grid",
+                {
+                    "one_peak_per_day": "no",
+                    "weekdays_only": "yes",
+                    "window_start": "0",
+                    "interval_minutes": "15",
+                },
+                {"fuse_ampere": "20"},
+            ),
+            (
+                "tax",
+                {"tax_mode": "manual", "tax_sek_kwh": "0.30"},
+                {"tax_sek_kwh": "0.25"},
+            ),
+            (
+                "billing",
+                {
+                    "mode": "submeter",
+                    "grid_fixed_percent": "0",
+                    "retail_fixed_percent": "0",
+                    "demand_fixed_percent": "0",
+                },
+                {"measured_energy_share_percent": "95"},
+            ),
+            (
+                "monthly",
+                {
+                    "preliminary_variable_sek_kwh": "0.038",
+                    "invoiced_variable_sek_kwh": "0.043",
+                },
+                {"invoiced_variable_sek_kwh": "0"},
+            ),
+        ]
+        for name, expected, changes in cases:
+            with (
+                self.subTest(name=name),
+                patch(
+                    "homeassistant.util.dt.now",
+                    return_value=datetime(2027, 2, 7, tzinfo=UTC),
+                ),
+            ):
+                flow, form = await self.start_correction(entry, name)
+                old = self.suggested(form)
+                self.assertEqual(old | expected, old)
+                review = await getattr(flow, "async_step_" + name)(
+                    form["data_schema"](changes)
+                )
+                self.assertEqual(
+                    review["description_placeholders"]["months"],
+                    "2026-12" if name == "tax" else "2026-12, 2027-01, 2027-02",
+                )
+                await flow.async_step_confirm_correction({"confirm": True})
+                _, updated = await self.start_correction(entry, name)
+                self.assertEqual(self.suggested(updated), old | changes)
+        self.assertEqual(len(entry.data["contract_corrections"]), 4)
+        self.assertEqual(entry.data["cost_revisions"]["2027-01"], 3)
+
+    async def test_abandoned_or_unconfirmed_correction_does_not_save(self):
+        entry = await self.correction_entry()
+        original = json.dumps(dict(entry.data), sort_keys=True)
+        flow, form = await self.start_correction(entry, "retail")
+        error = await flow.async_step_retail({"effective_from": "2027-03-01"})
+        self.assertEqual(error["errors"]["base"], "invalid_version")
+        error = await flow.async_step_retail(self.suggested(form))
+        self.assertEqual(error["errors"]["base"], "no_changes")
+        error = await flow.async_step_retail({"price_vat_basis": "invalid"})
+        self.assertEqual(error["errors"]["base"], "invalid_retail")
+        review = await flow.async_step_retail({"price_vat_basis": "included"})
+        error = await flow.async_step_confirm_correction(review["data_schema"]({}))
+        self.assertEqual(error["errors"]["base"], "confirmation_required")
+        del flow
+        self.reload.assert_not_called()
+        self.assertEqual(json.dumps(dict(entry.data), sort_keys=True), original)
+
+    async def test_concurrent_corrections_never_clobber_new_version(self):
+        entry = await self.correction_entry()
+        first, _ = await self.start_correction(entry, "monthly")
+        second, _ = await self.start_correction(entry, "monthly")
+        for flow, value in [(first, "0.012"), (second, "0.017")]:
+            await flow.async_step_monthly({"invoiced_variable_sek_kwh": value})
+        await first.async_step_confirm_correction({"confirm": True})
+        result = await second.async_step_confirm_correction({"confirm": True})
+        self.assertEqual(result["reason"], "configuration_changed")
+        self.assertEqual(len(entry.data["contract_corrections"]), 1)
+        self.assertEqual(
+            entry.data["contract_history"]["monthly"][0]["invoiced_variable_sek_kwh"],
+            "0.012",
+        )
+
+    async def test_correction_crossing_month_boundary_requires_updated_review(self):
+        entry = await self.correction_entry()
+        flow, _ = await self.start_correction(entry, "monthly")
+        with patch(
+            "homeassistant.util.dt.now", return_value=datetime(2026, 12, 30, tzinfo=UTC)
+        ):
+            await flow.async_step_monthly({"invoiced_variable_sek_kwh": "0.01"})
+        with patch(
+            "homeassistant.util.dt.now", return_value=datetime(2027, 1, 1, tzinfo=UTC)
+        ):
+            updated = await flow.async_step_confirm_correction({"confirm": True})
+        self.assertEqual(updated["errors"]["base"], "periods_changed")
+        self.assertEqual(
+            updated["description_placeholders"]["months"], "2026-12, 2027-01"
+        )
+        self.reload.assert_not_called()
+
+    async def test_separate_new_and_existing_actions(self):
+        entry = await self.correction_entry()
+        flow = self.flow(entry)
+        form = await flow.async_step_reconfigure(
+            dict(SOURCES, correct_contract="tax", add_contracts=["monthly"])
+        )
+        self.assertEqual(form["errors"]["base"], "choose_one_action")
+        await flow.async_step_reconfigure(dict(SOURCES, add_contracts=["monthly"]))
+        form = await flow.async_step_monthly(dict(DATE, invoiced_sek_kwh="1.5"))
+        self.assertEqual(form["errors"]["base"], "use_correction")
+        self.reload.assert_not_called()
+
+    async def test_edit_translations_and_real_newlines(self):
+        for lang in ("sv", "en"):
+            root = json.loads(
+                (Path(cf.__file__).parent / "translations" / f"{lang}.json").read_text()
+            )
+            steps = root["config"]["step"]
+            for name in (*cf.SCHEDULES, "confirm_correction"):
+                desc = steps[name]["description"]
+                self.assertNotIn(r"\n", desc)
+                self.assertIn("\n\n", desc)
+            self.assertIn("price_vat_basis", steps["retail"]["data_description"])
+            self.assertIn("{months}", steps["confirm_correction"]["description"])
+
+    async def test_toggle_price_inheritance_and_allocation_units(self):
+        entry = await self.correction_entry()
+        for basis in ("included", "contract"):
+            flow, form = await self.start_correction(entry, "retail")
+            review = await flow.async_step_retail(
+                form["data_schema"]({"price_vat_basis": basis})
+            )
+            await flow.async_step_confirm_correction(
+                review["data_schema"]({"confirm": True})
+            )
+        retail = ContractHistory.from_dict(entry.data["contract_history"]).retail[0]
+        self.assertIsNone(retail.price_vat_basis)
+        self.assertEqual(retail.sensor_basis, "excluded")
+        self.assertEqual(
+            entry.data["contract_corrections"][-1]["previous"]["price_vat_basis"],
+            "included",
+        )
+        flow, form = await self.start_correction(entry, "billing")
+        review = await flow.async_step_billing(
+            form["data_schema"]({"retail_fixed_monthly_sek": "35"})
+        )
+        await flow.async_step_confirm_correction(
+            review["data_schema"]({"confirm": True})
+        )
+        billing = ContractHistory.from_dict(entry.data["contract_history"]).billing[0]
+        self.assertIsNone(billing.retail_fixed.percent)
+        self.assertEqual(billing.retail_fixed.monthly_sek, 35)
+        self.assertEqual(billing.grid_fixed.percent, 0)
+
+    async def test_correction_updates_cost_store_after_reload(self):
+        from custom_components.energy_insights.cost_history import CostHistory
+
+        h = ContractHistory()
+        for name, fields in [
+            (
+                "retail",
+                {
+                    "price_model": "monthly_average_spot",
+                    "vat_basis": "excluded",
+                    "variable_mode": "latest",
+                    "markup_sek_kwh": "0.02",
+                },
+            ),
+            ("grid", {"transfer_sek_kwh": "0", "demand_charge_applies": "yes"}),
+            (
+                "billing",
+                {
+                    "mode": "submeter",
+                    "measured_energy_share_percent": "100",
+                    "retail_fixed_percent": "0",
+                    "grid_fixed_percent": "0",
+                    "demand_fixed_percent": "0",
+                },
+            ),
+            ("tax", {"tax_mode": "standard"}),
+            ("monthly", {"invoiced_variable_sek_kwh": "0.08"}),
+        ]:
+            h = h.append(cf.record_from_form(name, DATE | fields))
+        entry = await self.add_entry(
+            dict(SOURCES, cost_engine=True, contract_history=h.to_dict())
+        )
+        start = datetime(2027, 1, 1, tzinfo=UTC)
+        end = datetime(2027, 1, 2, tzinfo=UTC)
+        now = datetime(2027, 2, 2, tzinfo=UTC)
+        stamp = int(start.timestamp())
+        price = "sensor.area"
+        meter = SOURCES["energy_total"]
+        rows = {
+            meter: [{"start": stamp + i * 300, "sum": i + 1} for i in range(-1, 288)],
+            price: [
+                {"start": stamp + i * 300, "mean": 1.25, "min": 1.25, "max": 1.25}
+                for i in range(288)
+            ],
+        }
+
+        async def sample():
+            ledger = CostHistory(self.hass, entry, AsyncMock(side_effect=[rows, {}]))
+            ledger._units = AsyncMock(
+                side_effect=lambda sources: {
+                    k: ("kWh" if k == meter else "SEK/kWh") for k in sources
+                }
+            )
+            out = await ledger.async_period(start, end, now)
+            return out, ledger
+
+        before, first = await sample()
+        self.assertEqual(before["missing"], ["retail.price_entity"])
+        self.assertEqual(before["variable_cost_sources"], ["carried_invoiced"])
+        with patch("homeassistant.util.dt.now", return_value=now):
+            flow, form = await self.start_correction(entry, "retail")
+            review = await flow.async_step_retail(
+                form["data_schema"](
+                    {"price_entity": price, "price_vat_basis": "included"}
+                )
+            )
+            await flow.async_step_confirm_correction(
+                review["data_schema"]({"confirm": True})
+            )
+            priced, second = await sample()
+            self.assertEqual(priced["status"], "estimated")
+            self.assertEqual(priced["total_sek"], 526.32)
+            self.assertEqual(priced["components_net_sek"]["supply"], 288)
+            self.assertEqual(priced["fixed_gross_sek"], 0)
+            flow, form = await self.start_correction(entry, "monthly")
+            review = await flow.async_step_monthly(
+                form["data_schema"]({"invoiced_variable_sek_kwh": "0.03"})
+            )
+            await flow.async_step_confirm_correction(
+                review["data_schema"]({"confirm": True})
+            )
+        corrected, third = await sample()
+        self.assertEqual(corrected["total_sek"], 508.32)
+        self.assertEqual(corrected["revisions"], {"2027-01": 2})
+        self.assertEqual(third.records["2027-01-01@0"], first.records["2027-01-01@0"])
+        self.assertEqual(third.records["2027-01-01@1"], second.records["2027-01-01@1"])
+        self.assertIn("2027-01-01@2", third.records)

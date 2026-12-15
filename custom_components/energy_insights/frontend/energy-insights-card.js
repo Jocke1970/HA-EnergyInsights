@@ -1,4 +1,4 @@
-const ENERGY_INSIGHTS_CARD_VERSION = "2026.12.0b6";
+const ENERGY_INSIGHTS_CARD_VERSION = "2026.12.0b7";
 
 // A dashboard may still use the old IDs after a registry migration, or vice versa.
 const ENERGY_INSIGHTS_ALIASES = {
@@ -66,6 +66,9 @@ const EI_LABELS = {
   "billing.measured_energy_share_percent": ["Debiterad energiandel", "Billed energy share"],
   "billing.retail_fixed": ["Andel av elhandelsavgiften", "Retail fee share"],
   "billing.grid_fixed": ["Andel av elnätsavgiften", "Grid fee share"],
+  included: ["Inkl. moms", "Incl. VAT"],
+  excluded: ["Exkl. moms", "Excl. VAT"],
+  "retail.price_vat_basis": ["Momsgrund för spotpriskälla", "Spot sensor VAT basis"],
   "retail.vat_basis": ["Momsgrund för elhandel", "Retail VAT basis"],
   "grid.vat_basis": ["Momsgrund för elnät", "Grid VAT basis"],
   "grid.transfer_sek_kwh": ["Överföringsavgift", "Transfer fee"],
@@ -480,6 +483,9 @@ class EnergyInsightsCard extends EnergyInsightsElement {
 
   _tariff(version) {
     const [key, value, year, rate] = String(version).split(":");
+    if (key === "vat_basis" || key === "price_vat_basis") {
+      return [this._label("retail." + key), this._label(value)];
+    }
     if (key === "tax_rate") {
       return [this._label("tax") + " " + year, this._label(value) +
         " · " + this._unit(rate, "kr/kWh", 4) + this._t(" exkl. moms", " excl. VAT")];
@@ -508,6 +514,9 @@ class EnergyInsightsCard extends EnergyInsightsElement {
       optional(t("Avtal per", "Terms on"), a.as_of) +
       optional(t("Elhandelsleverantör", "Electricity supplier"), a.retail_provider) +
       optional(this._label("retail.price_model"), a.price_model && this._label(a.price_model)) +
+      ("vat_basis" in a ? this._row(this._label("retail.vat_basis"), this._label(a.vat_basis)) : "") +
+      ("price_vat_basis" in a ? this._row(this._label("retail.price_vat_basis"),
+        this._label(a.price_vat_basis) + (a.price_vat_inherited ? t(" (från avtalet)", " (from contract)") : "")) : "") +
       optional(t("Elnätsägare", "Grid operator"), a.grid_provider) +
       optional(t("Huvudsäkring", "Main fuse"), this._unit(a.fuse_ampere, "A", 0)) +
       optional(this._label("billing.mode"), a.billing_mode && this._label(a.billing_mode)) +

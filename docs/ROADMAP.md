@@ -1,6 +1,6 @@
 # Roadmap — full electricity cost engine
 
-2026-12-12 — The maintainer approved HACS `2026.12.0b5` for installation, CSV migration and archive persistence on the Raspberry Pi. The first live monthly write is pending. The b4 UI remains frozen.
+The maintainer installed HACS `2026.12.0b6` and verified contract storage and retained archive diagnostics. Economic verification awaits the b7 price source correction. The first live monthly write is pending. The b4 UI remains frozen.
 
 ## Scope and principles
 
@@ -65,7 +65,7 @@
 
 ### b6 — monthly area pricing and advanced tariffs
 
-Development on `dev` was approved after the b5 restart checks. A HACS prerelease still requires separate approval. See [Cost engine](COST_ENGINE.md) for calculation rules and [handoff](HANDOFF.md) for verification.
+HACS b6 was published at `b3b6b73` after the b5 restart checks. See [Cost engine](COST_ENGINE.md) for calculation rules and [handoff](HANDOFF.md) for verification.
 
 - [x] Add an elapsed, time-weighted monthly area price, separate from metered spot and the supplier's monthly rate. Preserve negative intervals, DST and gap diagnostics.
 - [x] Separate signed variable fees, markup and energy. Support dated rates, monthly inputs and explicitly selected last-known estimates. Keep invoice entries optional and retain earlier revisions.
@@ -78,6 +78,18 @@ Development on `dev` was approved after the b5 restart checks. A HACS prerelease
 - [ ] Reconcile full billing periods privately, including the September baseline. Check the actual tariff's calendar, peak and proration rules, mobile UI, loader cache, persistence, runtime and Recorder load on the Pi.
 - [ ] Complete every outstanding b5 check above, especially the first live monthly close.
 
+### b7 — Contract Management & VAT Handling
+
+Development on `dev` only. HACS publication needs separate approval.
+
+- [x] Record the b6 runtime outcome and missing sensor limitation in [the handoff](HANDOFF.md#b6-runtime-verification).
+- [x] Separate the optional spot sensor VAT basis from contract amounts for individual spot and automatic monthly averages. Preserve b6 inheritance and show the two bases in diagnostics.
+- [x] Separate new versions from corrections in all five schedules. Lock the selected date, prefill saved terms, confirm historical impact and publish the update atomically.
+- [x] Preserve superseded inputs and calculation revisions. Include downstream carried fees and partial boundary months. Recheck cache compatibility when a correction keeps the same date.
+- [x] Localize forms and diagnostics, fix literal newline escapes and test the complete correction path with synthetic data.
+- [ ] After a separately approved b7 release, verify sensor completion, prices, VAT, carried fees and billing allocation against private evidence. Check persistence after a live restart and confirm archive diagnostics are unchanged.
+- [ ] Retain every open b5 and b6 check, including the first actual December close on 2027-01-01 at or after 01:00 local time.
+
 ### Stable — after verification
 - [ ] Obtain maintainer approval after runtime, persistence, performance, billing and migration checks.
 
@@ -87,9 +99,9 @@ Develop on dev; CI before promotion to beta; install only HACS prereleases for r
 
 ## Reference installation — open inputs
 
-- Retail provider/contract and price basis: unknown.
-- Grid owner, main fuse, transfer and fixed fees, demand tariff: unknown.
-- Tenant allocation agreement, including responsibility for pool energy: unknown.
+- Retail terms were saved in b6. Verify the corrected sensor and its VAT basis against the actual source. Keep private contract amounts outside Git.
+- Verify the saved grid, subscription and demand terms against provider documentation.
+- Verify tenant allocation privately. No separate pool measurement or deduction is available.
 - Meter boundary: rented branch including pool, not whole property.
 - Gross/net inputs inventoried in [COST_ENGINE.md](COST_ENGINE.md). Template formulas were verified in HA_Garaget. Upstream price settings and invoice scope remain unverified.
 - Required evidence: retail/grid invoices or tariff sheets and agreed tenant allocation, when available.

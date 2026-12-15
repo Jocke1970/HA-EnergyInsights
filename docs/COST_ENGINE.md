@@ -1,16 +1,41 @@
-# Electricity costs in 2026.12.0b6
+# Electricity costs in 2026.12.0b7
 
 ## Enabling the calculation
 
 Use **Reconfigure → Enable cost engine**. The switch is off for both new and existing entries until explicitly enabled. Selecting a contract section alone never enables the calculation. The dashboard uses calculated or estimated totals when enabled and retains the external sources for fallback. To inspect the calculation, open Developer Tools → States and expand `calculated_cost` on `sensor.energy_insights_statistik`. The period selector controls the month or year.
 
-Select the relevant sections in **Add contract terms**. Each record is a complete snapshot effective from a local date, including that day. Unfilled values remain unknown. Enter zero explicitly when there is no fee or markup. Terms can be added later. Missing terms produce an incomplete result. A provider name and fuse rating are optional metadata.
+Select **Add contract terms** during setup or **Add new contract version** in Reconfigure. Each record is a complete snapshot effective from a local date, including that day. Unfilled values remain unknown. Enter zero explicitly when there is no fee or markup. Terms can be added later. Missing terms produce an incomplete result. A provider name and fuse rating are optional metadata.
 
-- **Electricity supply** supports a fixed rate, consumption-weighted spot, a supplier monthly rate or automatic monthly average spot. Enter a signed markup or discount separately. The selected VAT basis applies to the rate, markup, separate variable fee and subscription. For spot, select a price without energy tax, grid fees or the separately entered markup. Check the sensor's VAT basis and units before using it.
-- **Monthly variable rate** uses the VAT basis of the corresponding retail contract. The price applies from the given date within that month only. A change of supplier requires a new rate. Enter a preliminary price for an estimate. To settle it, submit the same date and just the invoiced price. Both values are retained and the invoiced value takes precedence, including zero. A missing monthly rate never falls back to spot.
+- **Electricity supply** supports a fixed rate, consumption-weighted spot, a supplier monthly rate or automatic monthly average spot. Enter a signed markup or discount separately. The contract VAT basis applies to manual rates, markup, separate variable fees and subscriptions. The spot sensor can have its own VAT setting. For spot, select a price without energy tax, grid fees or the separately entered markup. Check the sensor's VAT basis and units before using it.
+- **Monthly variable rate** uses the VAT basis of the corresponding retail contract. The price applies from the given date within that month only. A change of supplier requires a new rate. Enter a preliminary price for an estimate. To settle it, correct the saved monthly version and add the invoiced price. Both values are retained and the invoiced value takes precedence, including zero. A missing monthly rate never falls back to spot.
 - **Grid** has its own VAT basis, transfer charge, monthly fee and demand flag. Set demand to **No** only when known. A demand tariff without a known payable amount prevents a complete total. A submeter agreement may specify a fixed demand payment or an explicit zero share. Direct subscriptions can use the manual peak rules below.
 - **Billing agreement** in direct mode assigns all measured energy and fees. In submeter mode specify the payable share of measured kWh and each fixed fee independently. Each fixed fee accepts either a percentage of the supplier amount or the agreed payment including VAT. An agreed amount replaces that fee. A zero share requires no supplier fee. No property-wide energy or peak is inferred. The meter reading is used without deductions for individual loads.
 - **Energy tax** requires an explicit selection. Standard and regional rates follow the local calendar year. Manual tax is the net amount after any deduction in SEK/kWh, valid from the chosen date through December 31 unless superseded. No deduction is applied to an override. Add another dated record for subsequent years.
+
+## Contract and sensor VAT
+
+| Input | VAT basis |
+| --- | --- |
+| Meter-weighted spot and time-weighted area prices | Retail `price_vat_basis` for the external sensor |
+| Fixed prices, markup or discount, dated or monthly variable fees, retail subscriptions | Retail `vat_basis` |
+| Preliminary and invoiced energy prices, including an override of the automatic monthly model | Retail `vat_basis` |
+| Grid tariff and grid subscription | Grid `vat_basis` |
+| Agreed gross monthly payments and external site demand invoice | Including VAT |
+| Energy tax | Excluding VAT |
+
+Select **Including VAT** or **Excluding VAT** according to the sensor's actual readings. Blank or **Use contract VAT basis** inherits the retail setting, preserving b6 behavior. If both are unknown and a sensor rate is needed, the result is incomplete. Names and entity IDs never determine the VAT basis. A manually entered monthly price takes precedence over the area estimate and follows the contract setting.
+
+For example, consider 10 billed kWh, a gross sensor rate of 1.25 SEK/kWh, a net markup of 0.02 and a net variable fee of 0.08. The energy component is 10 SEK net. The two fees add 1 SEK net. This retail subtotal is 11 SEK before VAT and 13.75 SEK including VAT. Grid fees and energy tax are separate. Calculation uses Decimal and applies VAT once after normalization.
+
+**Contracts & data quality** shows both settings for a spot agreement and indicates inheritance. The sensor's `agreement` contains `vat_basis`, effective `price_vat_basis` and `price_vat_inherited` for the last selected day. Newly computed spot days include VAT references in `calculated_cost.tariff_versions`. A historical period can span multiple versions. The card's VAT display switch only changes presentation.
+
+### Complete or correct a saved date
+
+1. Open **Reconfigure**. Leave **Add new contract version** and **Recalculate an archived month** empty. Choose **Complete or correct an existing contract version** for supply, grid, billing, tax or monthly inputs.
+2. Select the saved start date. The pencil marks the version under correction. The date is locked. Review the prefilled values, including any explicit zeros and No settings.
+3. For a missing spot source, choose its sensor and the sensor VAT basis. Leave other rates and allocations intact. A new effective date belongs under **Add new contract version**.
+4. Review the listed months and confirm. Cancelling beforehand leaves the entry and calculations intact. A changed month list needs renewed confirmation. A concurrent entry change requires a fresh flow.
+5. Open the affected periods to rebuild from available data. Earlier calculations remain stored. A new revision may be incomplete while evidence is missing. This operation never updates legacy costs or the CSV archive.
 
 ## Automatic monthly average spot price
 
@@ -31,7 +56,7 @@ The existing Nord Pool service fetch can supply a daily sum of price × seconds 
 
 ## Variable retail fees and optional invoices
 
-The retail sum includes energy, signed markup, a separate signed variable amount per billed kWh and the fixed subscription. Supply and variable amounts follow the retail VAT setting. Existing b5 contracts without a separate component retain their previous total. For automatic monthly average pricing, explicitly configure the fee or enter a dated zero if the agreement has none.
+The retail sum includes energy, signed markup, a separate signed variable amount per billed kWh and the fixed subscription. Manually entered energy and variable amounts follow the retail VAT setting. Existing b5 contracts without a separate component retain their previous total. For automatic monthly average pricing, explicitly configure the fee or enter a dated zero if the agreement has none.
 
 | Variable fee choice | When the month has no fee entry |
 | --- | --- |
@@ -39,9 +64,9 @@ The retail sum includes energy, signed markup, a separate signed variable amount
 | Monthly | Show an incomplete calculation |
 | Monthly with last known estimate | Use the most recent earlier amount within the same retail terms and flag `variable_carried`. Without an earlier amount the result is incomplete |
 
-In **Monthly rates and invoice inputs**, enter the first applicable date in the month. For a full month use day one. A price entered on a later day applies from that day. A new retail snapshot needs its own inputs. The energy price for either monthly model and the separate variable fee can each be preliminary or invoiced. They are selected independently. A monthly fee entry takes priority over a dated variable rate. For the same date the invoiced amount takes precedence over the preliminary amount, including zero. To complete an existing date submit only previously empty fields. Exclude components that are already charged separately.
+In **Monthly rates and invoice inputs**, enter the first applicable date in the month. For a full month use day one. A price entered on a later day applies from that day. A new retail snapshot needs its own inputs. The energy price for either monthly model and the separate variable fee can each be preliminary or invoiced. They are selected independently. A monthly fee entry takes priority over a dated variable rate. For the same date the invoiced amount takes precedence over the preliminary amount, including zero. To complete or amend a saved date select the existing monthly version. Exclude components that are already charged separately.
 
-When updating an existing calculation, adding monthly amounts creates a new revision for that month. Selecting explicit recalculation for the same month in that submission creates just one revision. Open the period to compute it. Superseded records stay in the CE Store. If detailed statistics have expired the engine can reuse retained energy and compatible price or window facts. Unavailable evidence can leave a correction incomplete. This does not revise external costs or CSV history.
+Updating a monthly amount creates new revisions for affected months, including later months that use a carried fee. Selecting explicit recalculation for the same month in that submission creates just one revision. Open the period to compute it. Superseded records stay in the CE Store. If detailed statistics have expired the engine can reuse retained energy and compatible price or window facts. Unavailable evidence can leave a correction incomplete. This does not revise external costs or CSV history.
 
 `monthly_rate_status` and `variable_cost_sources` describe individual inputs. `tariff_versions` gives their dates. `monthly_average_net_sek_kwh` is keyed by month and sensor, `area_price_sources` lists the origins and `demand_kw` is keyed by month and grid start date. An invoiced price alone does not verify a household bill. The overall status stays `estimated` for any estimate, `incomplete` for missing required data and `calculated` for complete inputs. There is no invoice-verified status.
 
@@ -151,4 +176,10 @@ The config entry stays at version 1. The nested contract schema moves from v1 to
 
 A separate atomic HA Store named `energy_insights.costs.<entry_id>` holds closed local days keyed by date and revision. It stores unrounded net components as strings, measured and billed energy, the matched spot amount before allocation, provenance and quality. Repeated refreshes replace drafts by key. Past days with complete, unestimated data are frozen after the month ends. Incomplete and preliminary days can be filled from historical data. Keep Home Assistant storage in backups.
 
-For an intentional correction, add the appropriate dated terms and select **Recalculate an archived month** in Reconfigure. Choose any date in that month. Select that period to calculate from retained Recorder data. A new revision preserves the prior version in storage. If the original readings are unavailable, the new revision may be incomplete or estimated. There is no direct edit of a finalized record. No live CSV files are involved.
+The retail field `price_vat_basis` is optional. No migration runs at startup. On confirmation, one entry update commits the active terms, a `contract_corrections` record with the previous snapshot, timestamp and prior revision numbers, and the new `cost_revisions` pointers. Only the active revision contributes to charts and totals. No original Store day is replaced by a correction.
+
+A correction covers each elapsed local month from the selected date through the day before the next version, including partial months. An amount-only change to manual tax stops at year-end. Monthly inputs normally affect just that month. For last-known fees the engine compares the old and new selected fee, date and source at each later month boundary. A replacement halfway through a month leaves the earlier days affected. A new retail snapshot prevents further carry. Future days use the corrected schedule when they occur.
+
+The engine can reuse raw Recorder price evidence for the same source and normalize it under the corrected VAT selection. It recomputes the weighted cost or monthly divisor from the active terms. With an explicit sensor basis, a conflicting or unlabelled Nord Pool service integral requires a Recorder fallback. Missing compatible evidence leaves a gap. A change to the grid window, season or peak selection invalidates incompatible daily facts, even on the same effective date.
+
+For a separate manual recalculation without changing a saved version, choose **Recalculate an archived month** and any date in that month. Select that period to calculate from retained data. Backdated new terms do not silently replace finalized costs.

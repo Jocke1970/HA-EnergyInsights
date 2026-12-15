@@ -265,3 +265,18 @@ test("monthly area price and variable fee stay in translated existing details", 
   assert.match(html(card), /Variable retail fee.*Automatic monthly average spot price.*Time-weighted area price.*Previous invoiced rate/);
   assert.doesNotMatch(html(card), /carried_invoiced|variable_carried|monthly_average_spot/);
 });
+
+test("contract and price sensor VAT are independently labelled inside quality", () => {
+  const attrs = {
+    agreement: { price_model: "spot", vat_basis: "excluded", price_vat_basis: "included" },
+    calculated_cost: { ...ce, tariff_versions: ["vat_basis:excluded", "price_vat_basis:included"] },
+  };
+  const card = dashboard(attrs);
+  assert.doesNotMatch(html(card), /Momsgrund för spotpriskälla/);
+  click(card, "quality");
+  assert.match(html(card), /Momsgrund för elhandel.*Exkl. moms.*Momsgrund för spotpriskälla.*Inkl. moms/);
+  attrs.agreement = { ...attrs.agreement, price_vat_basis: "excluded", price_vat_inherited: true };
+  dashboard(attrs, "2026-12", "en", card);
+  assert.match(html(card), /Retail VAT basis.*Excl. VAT.*Spot sensor VAT basis.*Excl. VAT \(from contract\)/);
+  assert.doesNotMatch(html(card), /price_vat_basis|vat_basis:excluded/);
+});

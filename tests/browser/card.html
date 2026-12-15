@@ -78,6 +78,9 @@ function render({width, dark, status, sections, count=4, language="sv", mixed=fa
     agreement:long ? {retail_provider:"Elhandelsleverantör".repeat(8),grid_provider:"Nätägare".repeat(18)} : {}};
   if (advanced) {
     data.agreement.price_model = "monthly_average_spot";
+    data.agreement.vat_basis = "excluded";
+    data.agreement.price_vat_basis = "included";
+    ce.tariff_versions.push("vat_basis:excluded", "price_vat_basis:included");
     ce.breakdown.gross = {...gross, items:{...gross.items, variable_cost:0}};
     ce.monthly_rate_status = ["automatic"];
     ce.area_price_sources = ["nordpool","recorder"];

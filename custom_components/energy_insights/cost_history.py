@@ -13,7 +13,13 @@ from homeassistant.components.recorder.statistics import get_metadata
 from homeassistant.helpers.storage import Store
 from homeassistant.util.unit_conversion import EnergyConverter
 
-from .const import CONF_CONTRACT_HISTORY, CONF_COST_REVISIONS, CONF_ENERGY_TOTAL, DOMAIN
+from .const import (
+    CONF_CONTRACT_CORRECTIONS,
+    CONF_CONTRACT_HISTORY,
+    CONF_COST_REVISIONS,
+    CONF_ENERGY_TOTAL,
+    DOMAIN,
+)
 from .contracts import ContractHistory, PriceModel, active_on
 from .cost_engine import bounds, calculate_day, month_fees, summarize
 from .cost_intervals import (
@@ -23,7 +29,7 @@ from .cost_intervals import (
     recorder_intervals,
 )
 from .dashboard import archived_months, month_summary
-from .tariffs import area_sources
+from .tariffs import area_sources, compatible_price
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -49,7 +55,7 @@ def _complete(row):
     )
 
 
-def _cached(cache, day, tz, until):
+def _cached(cache, day, tz, until, history):
     source, days = cache
     record = days.get(day.isoformat())
     item = record.get("integral") if isinstance(record, dict) else None
@@ -61,6 +67,7 @@ def _cached(cache, day, tz, until):
         and end <= until
         and item.get("start") == start
         and item.get("seconds") == end - start
+        and compatible_price(history, day, source, item)
     ):
         return {source: item}
     return {}
@@ -80,6 +87,7 @@ def _calculate(
     hours,
     cache,
     fingerprint,
+    corrected_grids,
 ):
     """Run interval matching outside the event loop. Only persist closed days."""
     by_day = defaultdict(dict)
@@ -122,7 +130,11 @@ def _calculate(
             readings,
             until=until,
             saved=previous,
-            cached_areas=_cached(cache, day, tz, until),
+            cached_areas=_cached(cache, day, tz, until, history),
+            # b6 did not persist a profile, but its dates were immutable.
+            unchanged_legacy_grid=bool(
+                previous and previous["versions"].get("grid") not in corrected_grids
+            ),
         )
         if (
             units.get(meter) not in EnergyConverter.VALID_UNITS
@@ -222,7 +234,7 @@ class CostHistory:
         for day in dates:
             sources.update(
                 area_sources(history, day)
-                - _cached(self.price_cache, day, tz, until).keys()
+                - _cached(self.price_cache, day, tz, until, history).keys()
             )
             contract = active_on(history.retail, day)
             if (
@@ -296,7 +308,10 @@ class CostHistory:
             closed = {
                 key: dict(row, finalized=True)
                 for key, row in self.records.items()
-                if key[:7] < month_key and not row["finalized"] and _complete(row)
+                if key[:7] < month_key
+                and key == f"{row['day']}@{revisions.get(key[:7], 0)}"
+                and not row["finalized"]
+                and _complete(row)
             }
             if closed:
                 merged = self.records | closed
@@ -355,6 +370,11 @@ class CostHistory:
                 hours,
                 self.price_cache,
                 fingerprint,
+                {
+                    edit["previous"]["effective_from"]
+                    for edit in config.get(CONF_CONTRACT_CORRECTIONS, ())
+                    if edit["schedule"] == "grid"
+                },
             )
             if updates:
                 merged = self.records | updates

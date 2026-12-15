@@ -10,8 +10,10 @@ from homeassistant.components.sensor import SensorDeviceClass
 from homeassistant.config_entries import ConfigFlow, ConfigFlowResult
 from homeassistant.const import Platform
 from homeassistant.helpers import selector
+from homeassistant.util import dt as dt_util
 
 from .const import (
+    CONF_CONTRACT_CORRECTIONS,
     CONF_CONTRACT_HISTORY,
     CONF_COST_ENGINE,
     CONF_COST_GROSS_TOTAL,
@@ -28,6 +30,7 @@ from .const import (
     DOMAIN,
     NAME,
 )
+from .contract_changes import affected_months, merge_fields
 from .contracts import (
     ALLOCATIONS,
     SCHEDULES,
@@ -42,6 +45,7 @@ from .contracts import (
 )
 
 _ADD_CONTRACTS = "add_contracts"
+_CORRECT = "correct_contract"
 
 
 def _choice(key: str, options, *, multiple: bool = False) -> selector.SelectSelector:
@@ -70,11 +74,21 @@ def _when(key, field, value):
     )
 
 
-def _contract_schema(name: str) -> probatio.Schema:
+def _contract_schema(name: str, locked_date: str | None = None) -> probatio.Schema:
     """Use text inputs for exact decimal amounts, including decimal commas."""
     fields: dict[Any, Any] = {
         probatio.Required("effective_from"): selector.DateSelector()
     }
+    if locked_date:
+        fields = {
+            probatio.Required(
+                "effective_from", default=locked_date
+            ): selector.SelectSelector(
+                selector.SelectSelectorConfig(
+                    options=[locked_date], mode=selector.SelectSelectorMode.DROPDOWN
+                )
+            )
+        }
     if name in ("retail", "grid"):
         fields[probatio.Optional("provider")] = selector.TextSelector()
         fields[probatio.Optional("vat_basis")] = _choice("vat_basis", VatBasis)
@@ -89,6 +103,9 @@ def _contract_schema(name: str) -> probatio.Schema:
         fields[
             _when("price_entity", "price_model", ["spot", "monthly_average_spot"])
         ] = _sensor_selector()
+        fields[
+            _when("price_vat_basis", "price_model", ["spot", "monthly_average_spot"])
+        ] = _choice("price_vat_basis", ["contract", *VatBasis])
         fields[probatio.Optional("variable_mode")] = _choice(
             "variable_mode", VariableMode
         )
@@ -192,9 +209,10 @@ def _schema(hass, *, reconfigure=False) -> probatio.Schema:
             probatio.Optional(CONF_COST_ENGINE): selector.BooleanSelector(),
             **(
                 {
+                    probatio.Optional(_CORRECT): _choice(_ADD_CONTRACTS, SCHEDULES),
                     _when(
                         "recalculate_month", CONF_COST_ENGINE, True
-                    ): selector.DateSelector()
+                    ): selector.DateSelector(),
                 }
                 if reconfigure
                 else {}
@@ -215,6 +233,9 @@ class EnergyInsightsConfigFlow(ConfigFlow, domain=DOMAIN):
     _sources: dict[str, Any]
     _pending: list[str]
     _history: ContractHistory
+    _editing = None
+    _corrected: ContractHistory
+    _affected: list[str]
 
     @override
     async def async_step_user(
@@ -239,7 +260,21 @@ class EnergyInsightsConfigFlow(ConfigFlow, domain=DOMAIN):
         entry = self._get_reconfigure_entry()
 
         if user_input is not None:
+            if self._original is not None and entry.data != self._original:
+                return self.async_abort(reason="configuration_changed")
+            if user_input.get(_CORRECT) and (
+                user_input.get(_ADD_CONTRACTS) or user_input.get("recalculate_month")
+            ):
+                return self.async_show_form(
+                    step_id="reconfigure",
+                    data_schema=self.add_suggested_values_to_schema(
+                        _schema(self.hass, reconfigure=True), user_input
+                    ),
+                    errors={"base": "choose_one_action"},
+                )
             return self._start(user_input, dict(entry.data))
+
+        self._original = dict(entry.data)
 
         return self.async_show_form(
             step_id="reconfigure",
@@ -255,11 +290,11 @@ class EnergyInsightsConfigFlow(ConfigFlow, domain=DOMAIN):
         self._sources = dict(user_input)
         correction = self._sources.pop("recalculate_month", None)
         if original and correction and self._sources.get(CONF_COST_ENGINE):
-            revisions = dict(original.get(CONF_COST_REVISIONS, {}))
-            month = correction[:7]
-            revisions[month] = revisions.get(month, 0) + 1
-            self._sources[CONF_COST_REVISIONS] = revisions
+            self._revise([correction[:7]])
+        edit = self._sources.pop(_CORRECT, None)
         selected = self._sources.pop(_ADD_CONTRACTS, [])
+        if edit:
+            selected = [edit]
         self._pending = [key for key in SCHEDULES if key in selected]
         if self._pending:
             try:
@@ -270,6 +305,117 @@ class EnergyInsightsConfigFlow(ConfigFlow, domain=DOMAIN):
                 )
             except ValueError:
                 return self.async_abort(reason="invalid_contract_history")
+        if edit:
+            if edit not in SCHEDULES or not getattr(self._history, edit):
+                return self.async_abort(reason="no_versions")
+            return self._version_form()
+        return self._next_step()
+
+    def _version_form(self, error=None):
+        rows = getattr(self._history, self._pending[0])
+        dates = sorted((r.effective_from.isoformat() for r in rows), reverse=True)
+        return self.async_show_form(
+            step_id="select_version",
+            data_schema=probatio.Schema(
+                {
+                    probatio.Required("schedule", default=self._pending[0]): _choice(
+                        _ADD_CONTRACTS, [self._pending[0]]
+                    ),
+                    probatio.Required("effective_from"): selector.SelectSelector(
+                        selector.SelectSelectorConfig(
+                            options=dates, mode=selector.SelectSelectorMode.DROPDOWN
+                        )
+                    ),
+                }
+            ),
+            errors={"base": error} if error else {},
+        )
+
+    async def async_step_select_version(self, user_input=None):
+        if user_input is None:
+            return self._version_form()
+        rows = getattr(self._history, self._pending[0])
+        self._editing = next(
+            (
+                r
+                for r in rows
+                if r.effective_from.isoformat() == user_input.get("effective_from")
+            ),
+            None,
+        )
+        if self._editing is None:
+            return self._version_form("invalid_version")
+        return self._contract_form()
+
+    def _months(self):
+        return affected_months(
+            self._history,
+            self._corrected,
+            self._pending[0],
+            self._editing.effective_from,
+            dt_util.now().date(),
+        )
+
+    def _review(self, error=None):
+        self._affected = self._months()
+        return self.async_show_form(
+            step_id="confirm_correction",
+            data_schema=probatio.Schema(
+                {
+                    probatio.Required("schedule", default=self._pending[0]): _choice(
+                        _ADD_CONTRACTS, [self._pending[0]]
+                    ),
+                    probatio.Required(
+                        "confirm", default=False
+                    ): selector.BooleanSelector(),
+                }
+            ),
+            description_placeholders={
+                "date": self._editing.effective_from.isoformat(),
+                "months": ", ".join(self._affected) or "—",
+            },
+            errors={"base": error} if error else {},
+            last_step=True,
+        )
+
+    def _revise(self, months):
+        prior = self._original.get(CONF_COST_REVISIONS, {})
+        revisions = dict(self._sources.get(CONF_COST_REVISIONS, prior))
+        for month in months:
+            revisions[month] = prior.get(month, 0) + 1
+        self._sources[CONF_COST_REVISIONS] = revisions
+
+    async def async_step_confirm_correction(self, user_input=None):
+        """One config entry update publishes history, audit and revision pointers."""
+        if user_input is None:
+            return self._review()
+        if user_input.get("confirm") is not True:
+            return self._review("confirmation_required")
+        if self._months() != self._affected:
+            return self._review("periods_changed")
+        name = self._pending[0]
+        stamp = self._editing.effective_from.isoformat()
+        old = next(
+            r
+            for r in self._original[CONF_CONTRACT_HISTORY][name]
+            if r["effective_from"] == stamp
+        )
+        prior = self._original.get(CONF_COST_REVISIONS, {})
+        audit = {
+            "schedule": name,
+            "previous": old,
+            "corrected_at": dt_util.utcnow().isoformat(),
+            "previous_revisions": {
+                month: prior.get(month, 0) for month in self._affected
+            },
+        }
+        self._sources[CONF_CONTRACT_CORRECTIONS] = [
+            *self._original.get(CONF_CONTRACT_CORRECTIONS, []),
+            audit,
+        ]
+        self._sources[CONF_CONTRACT_HISTORY] = self._corrected.to_dict()
+        self._revise(self._affected)
+        self._pending.pop(0)
         return self._next_step()
 
     def _next_step(self) -> ConfigFlowResult:
@@ -290,14 +436,21 @@ class EnergyInsightsConfigFlow(ConfigFlow, domain=DOMAIN):
         name = self._pending[0]
         history = getattr(self._history, name)
         dates = sorted(row.effective_from.isoformat() for row in history)
+        locked = None
+        if self._editing:
+            locked = self._editing.effective_from.isoformat()
+            dates = [f"✎ {locked}"]
+            user_input = merge_fields(self._editing, user_input or {}) | {
+                "effective_from": locked
+            }
         return self.async_show_form(
             step_id=name,
             data_schema=self.add_suggested_values_to_schema(
-                _contract_schema(name), user_input
+                _contract_schema(name, locked), user_input
             ),
             description_placeholders={"dates": ", ".join(dates) or "—"},
             errors={"base": error} if error else {},
-            last_step=len(self._pending) == 1,
+            last_step=self._editing is None and len(self._pending) == 1,
         )
 
     def _add_record(self, user_input) -> ConfigFlowResult:
@@ -305,7 +458,30 @@ class EnergyInsightsConfigFlow(ConfigFlow, domain=DOMAIN):
             return self._contract_form()
         name = self._pending[0]
         try:
+            if self._editing:
+                stamp = self._editing.effective_from.isoformat()
+                if user_input.get("effective_from", stamp) != stamp:
+                    return self._contract_form(user_input, "invalid_version")
+                record = record_from_form(name, merge_fields(self._editing, user_input))
+                if record == self._editing:
+                    return self._contract_form(user_input, "no_changes")
+                self._corrected = self._history.correct(
+                    name, self._editing.effective_from, record
+                )
+                return self._review()
+            before = self._history
             record = record_from_form(name, user_input)
+            if (
+                name == "monthly"
+                and self._original
+                and before.retail
+                and any(
+                    r.effective_from == record.effective_from for r in before.monthly
+                )
+            ):
+                # Once retail terms exist, route even an additive invoice
+                # through review, including any downstream carried rates.
+                return self._contract_form(user_input, "use_correction")
             self._history = self._history.append(record)
         except DuplicateEffectiveDate:
             return self._contract_form(user_input, "duplicate_date")
@@ -321,11 +497,10 @@ class EnergyInsightsConfigFlow(ConfigFlow, domain=DOMAIN):
             and any(v for k, v in user_input.items() if k != "effective_from")
         ):
             # Preserve the old day records even when settling an earlier estimate.
-            month = record.effective_from.isoformat()[:7]
-            prior = self._original.get(CONF_COST_REVISIONS, {})
-            revisions = dict(self._sources.get(CONF_COST_REVISIONS, prior))
-            revisions[month] = prior.get(month, 0) + 1
-            self._sources[CONF_COST_REVISIONS] = revisions
+            months = affected_months(
+                before, self._history, name, record.effective_from, dt_util.now().date()
+            )
+            self._revise(months or [record.effective_from.isoformat()[:7]])
         self._pending.pop(0)
         if not self._pending:
             self._sources[CONF_CONTRACT_HISTORY] = self._history.to_dict()

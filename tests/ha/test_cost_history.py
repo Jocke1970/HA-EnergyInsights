@@ -479,3 +479,113 @@ class LedgerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(out["demand_kw"], first["demand_kw"])
         self.assertEqual(out["components_net_sek"]["transfer"], 24)
         self.assertEqual(out["total_sek"], 351.6)
+
+    async def test_vat_correction_reprices_frozen_spot_from_raw_after_restart(self):
+        ledger = self.ledger(125)
+        initial = await ledger.async_period(START, END, NOW)
+        self.assertEqual(initial["finalized_days"], 1)
+        self.assertEqual(initial["components_net_sek"]["supply"], 360)
+        old = ledger.records["2026-12-01@0"]
+        self.entry.data["cost_revisions"] = {"2026-12": 1}
+        self.entry.data["contract_history"]["retail"][0]["price_vat_basis"] = "included"
+        restored = self.ledger()
+        restored.statistics = AsyncMock(return_value={})
+        adjusted = await restored.async_period(START, END, NOW)
+        self.assertEqual(adjusted["components_net_sek"]["supply"], 288)
+        self.assertEqual(adjusted["total_sek"], 489.6)
+        self.assertEqual(adjusted["revisions"], {"2026-12": 1})
+        self.assertEqual(restored.records["2026-12-01@0"], old)
+        restarted = self.ledger()
+        self.assertEqual(await restarted.async_period(START, END, NOW), adjusted)
+        restarted.statistics.assert_not_awaited()
+
+    async def test_service_cache_incompatible_vat_requires_recorder(self):
+        self.automatic()
+        self.entry.data["contract_history"]["retail"][0]["price_vat_basis"] = "included"
+        integral = {
+            "start": int(START.timestamp()),
+            "seconds": 86400,
+            "weighted": "-43200",
+            "origin": "nordpool",
+        }
+        for rev, basis in enumerate((None, "excluded", "included")):
+            with self.subTest(basis=basis):
+                ledger = self.ledger(125)
+                self.entry.data["cost_revisions"] = {"2026-12": rev}
+                ledger.price_cache = (
+                    SPOT,
+                    {"2026-12-01": {"integral": integral | {"vat_basis": basis}}},
+                )
+                result = await ledger.async_period(START, END, NOW)
+                if basis == "included":
+                    self.assertEqual(result["components_net_sek"]["supply"], -115.2)
+                    self.assertEqual(result["area_price_sources"], ["nordpool"])
+                    self.assertEqual(
+                        ledger.statistics.await_args_list[0].args[0], {METER}
+                    )
+                else:
+                    self.assertEqual(result["components_net_sek"]["supply"], 288)
+                    self.assertEqual(result["area_price_sources"], ["recorder"])
+                    self.assertIn(SPOT, ledger.statistics.await_args_list[0].args[0])
+
+    async def test_incompatible_retained_service_integral_after_purge_blocks_total(
+        self,
+    ):
+        self.automatic()
+        ledger = self.ledger()
+        item = {
+            "start": int(START.timestamp()),
+            "seconds": 86400,
+            "weighted": "86400",
+            "origin": "nordpool",
+            "vat_basis": "excluded",
+        }
+        ledger.price_cache = (SPOT, {"2026-12-01": {"integral": item}})
+        self.assertEqual(
+            (await ledger.async_period(START, END, NOW))["total_sek"], 489.6
+        )
+        self.entry.data["contract_history"]["retail"][0]["price_vat_basis"] = "included"
+        self.entry.data["cost_revisions"] = {"2026-12": 1}
+        ledger.statistics = AsyncMock(return_value={})
+        out = await ledger.async_period(START, END, NOW)
+        self.assertIsNone(out["total_sek"])
+        self.assertIn("price_gap", out["issues"])
+        self.assertEqual(ledger.records["2026-12-01@0"]["areas"][SPOT], item)
+
+    async def test_same_open_bucket_repriced_after_correction(self):
+        self.automatic()
+        ledger = self.ledger()
+        ledger.statistics = AsyncMock(
+            side_effect=[readings(125), {}, readings(125), {}]
+        )
+        now = START + timedelta(minutes=30)
+        initial = await ledger.async_period(START, now, now)
+        self.assertEqual(initial["components_net_sek"]["supply"], 6.25)
+        self.entry.data["contract_history"]["retail"][0]["price_vat_basis"] = "included"
+        self.entry.data["cost_revisions"] = {"2026-12": 1}
+        corrected = await ledger.async_period(START, now, now)
+        self.assertEqual(corrected["components_net_sek"]["supply"], 5)
+        self.assertEqual(ledger.statistics.await_count, 4)
+        self.assertFalse(ledger.records)
+
+    async def test_b6_grid_evidence_blocked_for_same_date_tariff_correction(self):
+        grid = self.entry.data["contract_history"]["grid"][0]
+        grid.update(window_start=8, window_end=9, window_transfer_sek_kwh="1.25")
+        first = self.ledger()
+        out = await first.async_period(START, END, NOW)
+        self.assertEqual(out["components_net_sek"]["transfer"], 12)
+        # b6 retained measured window energy without an explicit profile.
+        saved = first.records["2026-12-01@0"].copy()
+        saved.pop("grid_profile")
+        await first.store.async_save({"days": {"2026-12-01@0": saved}})
+        self.entry.data["cost_revisions"] = {"2026-12": 2}
+        self.entry.data["contract_corrections"] = [
+            {"schedule": "grid", "previous": grid.copy()}
+        ]
+        grid["window_end"] = 10
+        corrected = self.ledger()
+        corrected.statistics = AsyncMock(return_value={})
+        blocked = await corrected.async_period(START, END, NOW)
+        self.assertIsNone(blocked["total_sek"])
+        self.assertIn("transfer_interval", blocked["issues"])
+        self.assertEqual(corrected.records["2026-12-01@0"], saved)

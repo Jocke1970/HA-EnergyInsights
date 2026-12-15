@@ -9,6 +9,7 @@ from .cost_intervals import Interval, match_spot, ordered
 from .energy_tax import tax_rate
 from .tariffs import (
     area_sources,
+    compatible_price,
     grid_facts,
     in_season,
     monthly_value,
@@ -186,7 +187,7 @@ def _variable(history, day, retail, versions, estimates, missing):
 
 
 def _spot_cost(source, energy, prices, covered, measured, saved, reuse):
-    """Retain the weighted amount before allocation if fine data expires."""
+    """Retain raw sensor amounts before VAT normalization and allocation."""
     cost, matched, estimated = match_spot(energy, ordered(prices.get(source, ())))
     prior = saved.get("spot") if saved else None
     if (
@@ -204,7 +205,16 @@ def _spot_cost(source, energy, prices, covered, measured, saved, reuse):
 
 
 def calculate_day(
-    history, day: date, tz, energy, prices, *, until=None, saved=None, cached_areas=None
+    history,
+    day: date,
+    tz,
+    energy,
+    prices,
+    *,
+    until=None,
+    saved=None,
+    cached_areas=None,
+    unchanged_legacy_grid=False,
 ):
     """Calculate one local day through an exclusive UTC cutoff. Use only explicit pricing policies."""
     start, stop = bounds(day, tz)
@@ -247,6 +257,12 @@ def calculate_day(
     retail, grid, billing, tax = (
         lookup(key) for key in ("retail", "grid", "billing", "tax")
     )
+    if retail and retail.price_model in (
+        PriceModel.SPOT,
+        PriceModel.MONTHLY_AVERAGE_SPOT,
+    ):
+        versions["vat_basis"] = retail.vat_basis or "unknown"
+        versions["price_vat_basis"] = retail.sensor_basis or "unknown"
     share = _energy_share(billing, missing)
     billed = product(measured, share)
     monthly = fixed_fees(retail, grid, billing, history, day)
@@ -305,6 +321,18 @@ def calculate_day(
     if grid and (demand or grid.window_transfer_sek_kwh is not None):
         # A later invoice may arrive after Recorder has purged fine readings.
         # Retain exact window/peak facts only for the same meter day and grid terms.
+        # A correction can change the window while keeping the same start date.
+        profile = [
+            grid.window_start,
+            grid.window_end,
+            grid.active_months,
+            grid.weekdays_only,
+            grid.excluded_dates,
+            grid.interval_minutes,
+            grid.peak_count,
+            grid.one_peak_per_day,
+        ]
+        extra["grid_profile"] = profile
         prior_facts = (saved or {}).get("grid_facts")
         interval_issues = set()
         facts = grid_facts(
@@ -325,6 +353,10 @@ def calculate_day(
             and saved["seconds"] == end - start
             and D(saved["measured"]) == measured
             and saved["versions"].get("grid") == versions["grid"]
+            and (
+                saved.get("grid_profile") == profile
+                or ("grid_profile" not in saved and unchanged_legacy_grid)
+            )
             and not {"transfer_interval", "demand_interval"}.intersection(
                 saved["issues"]
             )
@@ -385,13 +417,16 @@ def calculate_day(
     supply = None
     spot = None
     rate_status = None
+    # Integrals are in native sensor VAT terms. Rebind the divisor for
+    # every revision, including when retained Recorder evidence is used.
     for source in area_sources(history, day):
-        integral = (cached_areas or {}).get(source) or price_integral(
-            prices.get(source, ()), start, end
-        )
+        integral = (cached_areas or {}).get(source)
+        if not integral or not compatible_price(history, day, source, integral):
+            integral = price_integral(prices.get(source, ()), start, end)
         prior = (saved or {}).get("areas", {}).get(source)
         if (
             prior
+            and compatible_price(history, day, source, prior)
             and prior["seconds"] == end - start
             and integral["seconds"] < end - start
         ):
@@ -420,11 +455,11 @@ def calculate_day(
         elif not retail.price_entity:
             missing.add("retail.price_entity")
         else:
-            if retail.vat_basis is None:
-                missing.add("retail.vat_basis")
+            if retail.sensor_basis is None:
+                missing.add("retail.price_vat_basis")
             else:
                 extra["average_divisor"] = str(
-                    GROSS if retail.vat_basis == VatBasis.INCLUDED else 1
+                    GROSS if retail.sensor_basis == VatBasis.INCLUDED else 1
                 )
             versions["spot_source"] = retail.price_entity
             extra["average_source"] = retail.price_entity
@@ -436,15 +471,15 @@ def calculate_day(
     else:
         if not retail.price_entity:
             missing.add("retail.price_entity")
-        if retail.vat_basis is None:
-            missing.add("retail.vat_basis")
+        if retail.sensor_basis is None:
+            missing.add("retail.price_vat_basis")
         cost, matched, estimated, spot = _spot_cost(
             retail.price_entity, energy, prices, covered, measured, saved, reuse
         )
         if matched != covered and share != 0:
             quality.add("price_gap")
         else:
-            supply = product(net(cost, retail.vat_basis), share)
+            supply = product(net(cost, retail.sensor_basis), share)
         if estimated:
             estimates.add("spot_interval")
     amounts["supply"] = supply
