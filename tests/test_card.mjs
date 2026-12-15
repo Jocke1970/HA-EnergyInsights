@@ -245,3 +245,23 @@ test("missing terms are grouped, deduplicated and escaped with individual tariff
   assert.match(output, /sensor.very_long_&lt;id&gt;<\/span><\/li><li>.*Debitering.*2026-09-01/);
   assert.doesNotMatch(output, /unexpected_code|billing\.mode|tax\.tax_mode/);
 });
+
+test("monthly area price and variable fee stay in translated existing details", () => {
+  const attrs = {
+    agreement: { price_model: "monthly_average_spot" },
+    calculated_cost: {
+      ...ce, status: "estimated", variable_cost_sources: ["carried_invoiced"],
+      estimates: ["variable_carried"], monthly_rate_status: ["automatic"],
+      monthly_average_net_sek_kwh: { "2026-12:sensor.area": -0.75 },
+      demand_kw: { "2026-12:2026-12-01": 3.5 },
+      breakdown: { gross: { ...gross, items: { ...gross.items, variable_cost: 0 } }, net },
+    },
+  };
+  const card = dashboard(attrs);
+  click(card, "costs");
+  click(card, "quality");
+  assert.match(html(card), /Rörlig elhandelskostnad.*0,00 kr.*Automatiskt månadsmedelspotpris.*Tidsvägt områdespris.*Tidigare fakturerat belopp.*0,75 kr\/kWh.*3,5 kW/);
+  dashboard(attrs, "2026-12", "en", card);
+  assert.match(html(card), /Variable retail fee.*Automatic monthly average spot price.*Time-weighted area price.*Previous invoiced rate/);
+  assert.doesNotMatch(html(card), /carried_invoiced|variable_carried|monthly_average_spot/);
+});

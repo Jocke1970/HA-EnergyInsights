@@ -17,7 +17,7 @@
 ### b1 — contract model and configuration
 - [x] Independent retail, grid and billing histories with inclusive local dates and duplicate protection.
 - [x] Retail provider, spot/fixed/monthly variable price model, markup, fixed price, monthly fee, VAT basis and optional external price source.
-- [x] Grid provider, optional fuse rating, transfer charge, monthly subscription, VAT basis and optional demand charge flag. Time windows remain in b6.
+- [x] Grid provider, optional fuse rating, transfer charge, monthly subscription, VAT basis and optional demand charge flag. See b6 for time windows.
 - [x] Optional direct/submeter agreement, measured energy share and independent retail/grid/demand fee allocations by percentage or monthly amount.
 - [x] Setup and reconfiguration in Swedish and English. Unknown values stay blank. Legacy sources work without a contract.
 - [x] Versioned config entry data, one update after validation, lazy initialization and disk reload test. See [HANDOFF.md](HANDOFF.md) for storage details.
@@ -63,15 +63,20 @@
 - [ ] Verify actual Nord Pool settings, live writer IDs, external consumers, year rollover, period selection and forecasts. Compare the new row with the original method.
 - [ ] Keep all legacy files and the original CSV. Leave the legacy automation off. Defer retirement until the monthly close, Python parity and dependency audit have been verified.
 
-### b6 — advanced tariffs and release hardening
+### b6 — monthly area pricing and advanced tariffs
 
-**Implementation is on hold.**
+Development on `dev` was approved after the b5 restart checks. A HACS prerelease still requires separate approval. See [Cost engine](COST_ENGINE.md) for calculation rules and [handoff](HANDOFF.md) for verification.
 
-- [ ] Modular optional demand-charge engine (peak count, time windows, seasons, exclusions, interval duration).
-- [ ] Tenant meter cannot establish property-wide demand charge; use explicit agreed allocation or external invoice/input, otherwise unknown.
-- [ ] Time-dependent transfer tariffs and provider presets only with verified tariff documents; manual overrides.
-- [ ] Unit tests for leap years, DST, boundary dates, missing data, negative prices, partial months, VAT, allocations and restarts.
-- [ ] Reconcile full billing periods against reference invoices; verify legacy September baseline and UI/mobile/cache behavior.
+- [x] Add an elapsed, time-weighted monthly area price, separate from metered spot and the supplier's monthly rate. Preserve negative intervals, DST and gap diagnostics.
+- [x] Separate signed variable fees, markup and energy. Support dated rates, monthly inputs and explicitly selected last-known estimates. Keep invoice entries optional and retain earlier revisions.
+- [x] Allocate annual fees over calendar days and preserve independent billing shares. Leave b5 contracts and archived CSV amounts intact.
+- [x] Add optional manual demand tariffs with interval length, peak count, distinct days, windows, seasons and exclusions. Apply the alternate transfer rate in its window.
+- [x] Require external site billing data for a positive demand share on a submeter. Support zero and agreed payments.
+- [x] Reuse compact price and peak data, localize the existing forms and details, and test DST, partial periods, VAT, allocations, reloads and b5 compatibility.
+- [x] Review available supplier interfaces. No independently itemized historic fee source was verified.
+- [ ] Verify provider documents and API terms before adding any presets or automatic supplier fee retrieval.
+- [ ] Reconcile full billing periods privately, including the September baseline. Check the actual tariff's calendar, peak and proration rules, mobile UI, loader cache, persistence, runtime and Recorder load on the Pi.
+- [ ] Complete every outstanding b5 check above, especially the first live monthly close.
 
 ### Stable — after verification
 - [ ] Obtain maintainer approval after runtime, persistence, performance, billing and migration checks.

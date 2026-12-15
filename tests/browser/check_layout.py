@@ -33,6 +33,11 @@ def check(page, output):
                 problems = page.evaluate("o=>{render(o);return check(o)}", opts)
                 if problems:
                     errors.append(f"{width} {dark} {status} {problems}")
+            for language in ("sv", "en"):
+                opts.update(status="estimated", advanced=True, language=language)
+                problems = page.evaluate("o=>{render(o);return check(o)}", opts)
+                if problems:
+                    errors.append(f"{width} {dark} {language} b6 {problems}")
         theme = "dark" if dark else "light"
         for name, status, sections in [
             ("overview", "incomplete", []),
@@ -72,7 +77,7 @@ def check(page, output):
         assert page.locator("output").first.text_content()
     assert not errors, json.dumps(errors, ensure_ascii=False, indent=2)
     print(
-        "72 width/theme/mode combinations passed, plus long history, scrolling and keyboard checks"
+        "72 width/theme/mode combinations and 36 b6 combinations passed, plus long history, scrolling and keyboard checks"
     )
 
 

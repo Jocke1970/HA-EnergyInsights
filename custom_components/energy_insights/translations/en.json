@@ -29,7 +29,7 @@
           "history_start": "First month to include in the period selector.",
           "price_net": "Optional entity ID for electricity price excluding tax and VAT, for example sensor.nordpool_kwh_se3_sek_2_10_025. Used for monthly and yearly price records.",
           "add_contracts": "Select the terms to record. Leave blank to keep current terms.",
-          "cost_engine": "Expose calculated costs separately on the statistics sensor. Existing cost sensors and the card are unchanged."
+          "cost_engine": "Use the calculated total on the card when sufficient data is available. Existing cost sensors remain available for fallback."
         }
       },
       "reconfigure": {
@@ -51,13 +51,13 @@
         },
         "data_description": {
           "add_contracts": "Select the terms to record. Leave blank to keep current terms.",
-          "cost_engine": "Expose calculated costs separately on the statistics sensor. Existing cost sensors and the card are unchanged.",
+          "cost_engine": "Use the calculated total on the card when sufficient data is available. Existing cost sensors remain available for fallback.",
           "recalculate_month": "Choose any date in the month to start a new calculation revision with available readings. The previous revision is retained. Normally leave blank."
         }
       },
       "retail": {
         "title": "Electricity supply",
-        "description": "Saved start dates • {dates}\n\nEnter all known terms for the new date. Blank fields mean unknown. Enter 0 for zero. Enter a fixed price only for a fixed-price contract.",
+        "description": "Saved start dates • {dates}\n\nEnter all known terms for the new date. Blank fields mean unknown. Enter 0 for zero. Enter a fixed price only for a fixed-price contract. Monthly average spot uses a time-weighted area rate. Specify how to price variable fees for this model. Select a dated rate of 0 if the contract has no such fee.",
         "data": {
           "effective_from": "Effective from",
           "provider": "Provider",
@@ -66,7 +66,10 @@
           "price_model": "Price model",
           "fixed_price_sek_kwh": "Fixed price (SEK/kWh)",
           "markup_sek_kwh": "Markup or discount (SEK/kWh)",
-          "price_entity": "External price sensor"
+          "price_entity": "External price sensor",
+          "annual_fee_sek": "Annual fee instead of monthly fee (SEK/year)",
+          "variable_mode": "Separate variable retail fee",
+          "variable_sek_kwh": "Dated variable fee (SEK/kWh)"
         },
         "data_description": {
           "price_entity": "Choose a spot rate without markup or energy tax. The VAT setting also applies to spot prices."
@@ -74,7 +77,7 @@
       },
       "grid": {
         "title": "Electricity grid",
-        "description": "Saved start dates • {dates}\n\nEnter all known terms for the new date. Blank fields mean unknown. Enter 0 for zero. Leave the demand charge field blank if it is unknown.",
+        "description": "Saved start dates • {dates}\n\nEnter all known terms for the new date. Blank fields mean unknown. Enter 0 for zero. Leave the demand charge field blank if it is unknown. The window applies to demand and the alternate transfer rate. No restrictions means all hours. Only direct subscriptions use metered peaks.",
         "data": {
           "effective_from": "Effective from",
           "provider": "Provider",
@@ -82,7 +85,18 @@
           "monthly_fee_sek": "Fixed fee (SEK/month)",
           "fuse_ampere": "Main fuse (A)",
           "transfer_sek_kwh": "Transfer charge (SEK/kWh)",
-          "demand_charge_applies": "Does a demand charge apply?"
+          "demand_charge_applies": "Does a demand charge apply?",
+          "annual_fee_sek": "Annual fee instead of monthly fee (SEK/year)",
+          "demand_sek_kw": "Demand rate (SEK/kW per month)",
+          "interval_minutes": "Demand interval",
+          "peak_count": "Number of peaks to average (1–31)",
+          "one_peak_per_day": "At most one peak per day",
+          "window_transfer_sek_kwh": "Transfer rate inside window (SEK/kWh)",
+          "window_start": "Start hour (0–23)",
+          "window_end": "End hour, exclusive (1–24)",
+          "active_months": "Active months (e.g. 11,12,1,2)",
+          "weekdays_only": "Monday–Friday only",
+          "excluded_dates": "Excluded dates (YYYY-MM-DD, comma separated)"
         }
       },
       "billing": {
@@ -101,12 +115,15 @@
         }
       },
       "monthly": {
-        "title": "Monthly variable rate",
-        "description": "Saved dates • {dates}\\n\\nEnter the supplier rate before separate markup using the retail VAT setting. Applies from the date within this month only. To finalize a preliminary rate, enter the same date and only the invoiced price.",
+        "title": "Monthly rates and invoice inputs",
+        "description": "Saved dates • {dates}\n\nOptional inputs apply from this date within the month. Enter energy prices before separate markup and variable fees. Follow the retail VAT setting. Add only new values for an existing date. New monthly inputs can create a new calculation revision.",
         "data": {
           "effective_from": "Effective from",
           "preliminary_sek_kwh": "Preliminary rate (SEK/kWh)",
-          "invoiced_sek_kwh": "Invoiced rate (SEK/kWh)"
+          "invoiced_sek_kwh": "Invoiced rate (SEK/kWh)",
+          "preliminary_variable_sek_kwh": "Preliminary variable fee (SEK/kWh)",
+          "invoiced_variable_sek_kwh": "Invoiced variable fee (SEK/kWh)",
+          "site_demand_gross_sek": "Invoiced property demand charge incl. VAT (SEK/month)"
         }
       },
       "tax": {
@@ -128,10 +145,10 @@
     "error": {
       "entity_not_found": "The entity does not exist in Home Assistant.",
       "duplicate_date": "Terms already exist for this start date. Choose a different date.",
-      "invalid_retail": "Check the amounts and price model. Only the markup may be negative. A fixed price requires the fixed price model.",
-      "invalid_grid": "Fees must be at least zero. Enter a positive whole number for the fuse rating.",
+      "invalid_retail": "Check the pricing model and amounts. Choose either a monthly or an annual fee.",
+      "invalid_grid": "Check fees, time window and demand terms. Enter at most one fixed fee.",
       "invalid_billing": "Enter 0–100% or a non-negative amount per fee. Do not fill in both fields for the same fee.",
-      "invalid_monthly": "Check the monthly rate. When finalizing, enter only the invoiced price.",
+      "invalid_monthly": "Check monthly inputs. Add only new values.",
       "invalid_tax": "Enter a non-negative manual tax rate."
     }
   },
@@ -153,7 +170,7 @@
         "retail": "Electricity supply",
         "grid": "Electricity grid",
         "billing": "Billing agreement",
-        "monthly": "Monthly variable rate",
+        "monthly": "Monthly rates and invoice inputs",
         "tax": "Energy tax"
       }
     },
@@ -167,7 +184,8 @@
       "options": {
         "spot": "Spot price",
         "fixed": "Fixed price",
-        "monthly_variable": "Monthly variable price"
+        "monthly_variable": "Monthly variable price",
+        "monthly_average_spot": "Automatic monthly average spot price"
       }
     },
     "mode": {
@@ -187,6 +205,26 @@
         "standard": "Standard",
         "regional": "Regional reduction",
         "manual": "Manual"
+      }
+    },
+    "variable_mode": {
+      "options": {
+        "dated": "Dated rate",
+        "monthly": "Monthly rate required",
+        "latest": "Monthly rate or estimate from last known rate"
+      }
+    },
+    "interval_minutes": {
+      "options": {
+        "15": "15 min",
+        "30": "30 min",
+        "60": "60 min"
+      }
+    },
+    "yes_no": {
+      "options": {
+        "yes": "Yes",
+        "no": "No"
       }
     }
   },

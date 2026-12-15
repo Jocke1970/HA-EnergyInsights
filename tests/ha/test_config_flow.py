@@ -282,3 +282,60 @@ class ConfigFlowTests(unittest.IsolatedAsyncioTestCase):
         await self.flow(entry).async_step_reconfigure(dict(SOURCES, cost_engine=False))
         self.assertFalse(entry.data["cost_engine"])
         self.assertEqual(entry.data["contract_history"], before)
+
+    async def test_monthly_components_create_one_revision_per_submission(self):
+        entry = await self.add_entry(dict(SOURCES, cost_engine=True))
+        for index, fields in enumerate(
+            [
+                {"preliminary_variable_sek_kwh": "-0,02"},
+                {"invoiced_variable_sek_kwh": "0", "site_demand_gross_sek": "0"},
+            ],
+            1,
+        ):
+            flow = self.flow(entry)
+            form = await flow.async_step_reconfigure(
+                dict(SOURCES, cost_engine=True, add_contracts=["monthly"])
+            )
+            await flow.async_step_monthly(form["data_schema"](DATE | fields))
+            self.assertEqual(entry.data["cost_revisions"], {"2026-12": index})
+        rows = entry.data["contract_history"]["monthly"]
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]["preliminary_variable_sek_kwh"], "-0.02")
+        self.assertEqual(rows[0]["invoiced_variable_sek_kwh"], "0")
+
+    async def test_area_sensor_and_tariff_fields_round_trip(self):
+        from homeassistant import data_entry_flow
+
+        terms = ContractHistory()
+        for name, fields in [
+            (
+                "retail",
+                {
+                    "price_model": "monthly_average_spot",
+                    "price_entity": "sensor.area",
+                    "variable_mode": "latest",
+                },
+            ),
+            (
+                "grid",
+                {
+                    "demand_charge_applies": "yes",
+                    "peak_count": "3",
+                    "one_peak_per_day": "yes",
+                    "interval_minutes": "15",
+                    "weekdays_only": "no",
+                    "active_months": "10,11,12",
+                    "window_start": "0",
+                    "window_end": "24",
+                    "annual_fee_sek": "365",
+                },
+            ),
+        ]:
+            schema, values = data_entry_flow._strip_hidden_fields(
+                cf._contract_schema(name), DATE | fields
+            )
+            terms = terms.append(cf.record_from_form(name, schema(values)))
+        self.assertEqual(terms.retail[0].price_entity, "sensor.area")
+        self.assertEqual(terms.grid[0].interval_minutes, 15)
+        self.assertIs(terms.grid[0].weekdays_only, False)
+        self.assertEqual(ContractHistory.from_dict(terms.to_dict()), terms)

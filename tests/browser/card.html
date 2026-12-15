@@ -51,7 +51,7 @@ const attrs = {
   peak_power_time:"2026-12-09 07:30",
 };
 let update=0;
-function render({width, dark, status, sections, count=4, language="sv", mixed=false, long=false, refresh=false}) {
+function render({width, dark, status, sections, count=4, language="sv", mixed=false, long=false, advanced=false, refresh=false}) {
   document.body.className = dark ? "dark" : "";
   card.style.width = width + "px";
   const incomplete = status === "incomplete";
@@ -76,6 +76,16 @@ function render({width, dark, status, sections, count=4, language="sv", mixed=fa
   const data = {...attrs,backend_version:ENERGY_INSIGHTS_CARD_VERSION,monthly_history,
     cost_history:status ? cost_history : [],calculated_cost:status ? ce : null,
     agreement:long ? {retail_provider:"Elhandelsleverantör".repeat(8),grid_provider:"Nätägare".repeat(18)} : {}};
+  if (advanced) {
+    data.agreement.price_model = "monthly_average_spot";
+    ce.breakdown.gross = {...gross, items:{...gross.items, variable_cost:0}};
+    ce.monthly_rate_status = ["automatic"];
+    ce.area_price_sources = ["nordpool","recorder"];
+    ce.variable_cost_sources = ["carried_invoiced"];
+    ce.monthly_average_net_sek_kwh = {["2026-12:sensor." + "area_price_".repeat(7)]:-0.321};
+    ce.estimates = ["monthly_average_spot","variable_carried","demand_pending"];
+    ce.demand_kw = {"2026-12:2026-12-01":2.52};
+  }
   card.hass = {language,config:{time_zone:"Europe/Stockholm"},states:{
     "select.energy_insights_period":{state:data.period,attributes:{options:[data.period,"2026"]}},
     "sensor.energy_insights_statistik":{attributes:data,last_updated:new Date(Date.UTC(2026,11,12,15,11,++update%60)).toISOString()},

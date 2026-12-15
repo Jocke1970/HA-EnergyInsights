@@ -1,10 +1,12 @@
 """HA Recorder adapter and revisioned daily cost ledger."""
 
+import json
 import logging
 from calendar import monthrange
 from collections import defaultdict
 from datetime import UTC, datetime, timedelta
 from functools import partial
+from hashlib import sha256
 
 from homeassistant.components.recorder import get_instance
 from homeassistant.components.recorder.statistics import get_metadata
@@ -14,8 +16,14 @@ from homeassistant.util.unit_conversion import EnergyConverter
 from .const import CONF_CONTRACT_HISTORY, CONF_COST_REVISIONS, CONF_ENERGY_TOTAL, DOMAIN
 from .contracts import ContractHistory, PriceModel, active_on
 from .cost_engine import bounds, calculate_day, month_fees, summarize
-from .cost_intervals import preferred_intervals, price_factor, recorder_intervals
+from .cost_intervals import (
+    number,
+    preferred_intervals,
+    price_factor,
+    recorder_intervals,
+)
 from .dashboard import archived_months, month_summary
+from .tariffs import area_sources
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -41,8 +49,37 @@ def _complete(row):
     )
 
 
+def _cached(cache, day, tz, until):
+    source, days = cache
+    record = days.get(day.isoformat())
+    item = record.get("integral") if isinstance(record, dict) else None
+    start, end = bounds(day, tz)
+    if (
+        source
+        and isinstance(item, dict)
+        and number(item.get("weighted")) is not None
+        and end <= until
+        and item.get("start") == start
+        and item.get("seconds") == end - start
+    ):
+        return {source: item}
+    return {}
+
+
 def _calculate(
-    history, records, revisions, meter, tz, dates, until, today, units, fine, hours
+    history,
+    records,
+    revisions,
+    meter,
+    tz,
+    dates,
+    until,
+    today,
+    units,
+    fine,
+    hours,
+    cache,
+    fingerprint,
 ):
     """Run interval matching outside the event loop. Only persist closed days."""
     by_day = defaultdict(dict)
@@ -65,11 +102,28 @@ def _calculate(
     for day in dates:
         key = _key(day, revisions)
         old = records.get(key)
-        if old and (old["meter"] != meter or old["timezone"] != str(tz)):
-            old = None
+        previous = old
+        revision = revisions.get(day.isoformat()[:7], 0)
+        if not old and revision:
+            # Several monthly inputs may arrive before the period is opened.
+            for index in reversed(range(revision)):
+                previous = records.get(f"{day.isoformat()}@{index}")
+                if previous:
+                    break
+        if previous and (previous["meter"] != meter or previous["timezone"] != str(tz)):
+            previous = None
         readings = by_day[day]
         usage = readings.pop(meter, ())
-        row = calculate_day(history, day, tz, usage, readings, until=until, saved=old)
+        row = calculate_day(
+            history,
+            day,
+            tz,
+            usage,
+            readings,
+            until=until,
+            saved=previous,
+            cached_areas=_cached(cache, day, tz, until),
+        )
         if (
             units.get(meter) not in EnergyConverter.VALID_UNITS
             and not row["energy_seconds"]
@@ -80,6 +134,24 @@ def _calculate(
             if not row["spot"] and price_factor(units.get(retail.price_entity)) is None:
                 row["issues"].append("price_unit")
             row["versions"]["spot_source"] = retail.price_entity
+        if row.get("average_source"):
+            source = row["average_source"]
+            if (
+                not row["areas"][source]["seconds"]
+                and price_factor(units.get(source)) is None
+            ):
+                row["issues"].append("price_unit")
+        if (row.get("areas") or row.get("peak_terms") or row.get("grid_facts")) and (
+            not row["issues"]
+            and (
+                row.get("monthly_rate_status") == "invoiced"
+                or all(
+                    f["seconds"] == row["seconds"]
+                    for f in row.get("areas", {}).values()
+                )
+            )
+        ):
+            row["cache_key"] = fingerprint
         row["versions"]["meter"] = meter
         row["meter"] = meter
         row["timezone"] = str(tz)
@@ -104,6 +176,7 @@ class CostHistory:
             atomic_writes=True,
             serialize_in_event_loop=False,
         )
+        self.price_cache = (None, {})
         self.records = None
         self.last_month = None
         self.last_capture = None
@@ -111,6 +184,7 @@ class CostHistory:
         self._archive_records = None
         self._archive = []
         self._current = None
+        self._last_bucket = None
 
     async def async_months(self, now, history_start):
         """Return monthly presentation data without reading Recorder or writing storage."""
@@ -146,6 +220,10 @@ class CostHistory:
     async def _read(self, history, dates, meter, until, tz):
         sources = {meter}
         for day in dates:
+            sources.update(
+                area_sources(history, day)
+                - _cached(self.price_cache, day, tz, until).keys()
+            )
             contract = active_on(history.retail, day)
             if (
                 contract
@@ -242,12 +320,25 @@ class CostHistory:
                 c.effective_from <= previous for c in history.retail
             ):
                 dates.insert(0, previous)
+        # A complete daily price integral or peak set can be reused while
+        # the monthly result is still provisional. A new revision has a new key.
+        fingerprint = sha256(
+            json.dumps(
+                [meter, str(tz), config.get(CONF_CONTRACT_HISTORY)], sort_keys=True
+            ).encode()
+        ).hexdigest()
         pending = [
             day
             for day in dates
-            if not self.records.get(_key(day, revisions), {}).get("finalized")
+            if not (row := self.records.get(_key(day, revisions)))
+            or (not row["finalized"] and row.get("cache_key") != fingerprint)
         ]
-        if pending:
+        # Skip identical refreshes of an open five-minute bucket. A gap
+        # remains retryable, and a new cutoff or revision invalidates it.
+        bucket = (first, cutoff, fingerprint, tuple(sorted(revisions.items())))
+        if pending == [today] and self._last_bucket and self._last_bucket[0] == bucket:
+            current = {today: self._last_bucket[1]}
+        elif pending:
             units, fine, hours = await self._read(history, pending, meter, cutoff, tz)
             rows, updates = await self.hass.async_add_executor_job(
                 _calculate,
@@ -262,12 +353,20 @@ class CostHistory:
                 units,
                 fine,
                 hours,
+                self.price_cache,
+                fingerprint,
             )
             if updates:
                 merged = self.records | updates
                 await self.store.async_save({"days": merged})
                 self.records = merged
             current = dict(zip(pending, rows, strict=True))
+            if (
+                today in current
+                and not current[today]["issues"]
+                and current[today].get("cache_key")
+            ):
+                self._last_bucket = (bucket, current[today])
         else:
             current = {}
         selected = [

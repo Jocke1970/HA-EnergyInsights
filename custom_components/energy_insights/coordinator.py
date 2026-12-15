@@ -6,6 +6,7 @@ import asyncio
 import logging
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
+from decimal import Decimal
 from math import isfinite
 from typing import Any
 
@@ -37,8 +38,11 @@ from .const import (
     UPDATE_INTERVAL,
 )
 from .contracts import ContractHistory
+from .cost_engine import bounds
 from .cost_history import CostHistory
+from .cost_intervals import Interval, number
 from .dashboard import contract_details
+from .tariffs import price_integral
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -699,6 +703,7 @@ class EnergyInsightsCoordinator(DataUpdateCoordinator[EnergyInsightsData]):
             return day.isoformat(), None, "Unexpected Nord Pool response"
 
         values: list[tuple[float, datetime]] = []
+        intervals = []
         for row in response.get("multiAreaEntries", []):
             if not isinstance(row, dict):
                 continue
@@ -717,7 +722,35 @@ class EnergyInsightsCoordinator(DataUpdateCoordinator[EnergyInsightsData]):
                 and start.date() == day
             ):
                 values.append((converted, start))
+                end = self._parse_price_time(row.get("deliveryEnd"))
+                raw = number(
+                    str(area_values.get(config["area"]))
+                    .replace(",", ".")
+                    .replace(" ", "")
+                )
+                if (
+                    end
+                    and raw is not None
+                    and config["currency"] == "SEK"
+                    and end.timestamp() - start.timestamp() in (900, 3600)
+                ):
+                    # API prices are per MWh. Keep the configured VAT basis,
+                    # independent of the display unit and precision of extrema.
+                    rate = raw * (1 + Decimal(str(config["vat_rate"]))) / 1000
+                    intervals.append(
+                        Interval(int(start.timestamp()), int(end.timestamp()), rate)
+                    )
 
+        cache = {}
+        if intervals:
+            first, stop = bounds(day, dt_util.DEFAULT_TIME_ZONE)
+            try:
+                integral = price_integral(intervals, first, stop)
+            except ValueError:
+                # A conflicting overlap cannot be used for cost calculations.
+                integral = None
+            if integral and integral["seconds"] == stop - first:
+                cache["integral"] = {**integral, "start": first, "origin": "nordpool"}
         if not values:
             return day.isoformat(), None, "No quarter-hour values returned"
 
@@ -726,6 +759,7 @@ class EnergyInsightsCoordinator(DataUpdateCoordinator[EnergyInsightsData]):
         return (
             day.isoformat(),
             {
+                **cache,
                 "low": low_value,
                 "low_time": low_time.strftime("%Y-%m-%d %H:%M"),
                 "high": high_value,
@@ -1106,6 +1140,12 @@ class EnergyInsightsCoordinator(DataUpdateCoordinator[EnergyInsightsData]):
             else None
         )
 
+        if self._costs:
+            self._costs.price_cache = (
+                (price_id, self._price_days)
+                if nordpool_records is not None
+                else (None, {})
+            )
         if self._costs and end < dt_util.as_utc(today_start_local):
             await self._costs.async_capture_yesterday(now)
 

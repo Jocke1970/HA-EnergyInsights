@@ -1,4 +1,4 @@
-# Electricity costs in 2026.12.0b4
+# Electricity costs in 2026.12.0b6
 
 ## Enabling the calculation
 
@@ -6,11 +6,62 @@ Use **Reconfigure → Enable cost engine**. The switch is off for both new and e
 
 Select the relevant sections in **Add contract terms**. Each record is a complete snapshot effective from a local date, including that day. Unfilled values remain unknown. Enter zero explicitly when there is no fee or markup. Terms can be added later. Missing terms produce an incomplete result. A provider name and fuse rating are optional metadata.
 
-- **Electricity supply** supports a fixed rate, a spot sensor or a monthly variable price. Enter a signed markup or discount separately. The selected VAT basis applies to the rate, markup and monthly fee. For spot, select a price without energy tax, grid fees or the separately entered markup. Check the sensor's VAT basis and units before using it.
+- **Electricity supply** supports a fixed rate, consumption-weighted spot, a supplier monthly rate or automatic monthly average spot. Enter a signed markup or discount separately. The selected VAT basis applies to the rate, markup, separate variable fee and subscription. For spot, select a price without energy tax, grid fees or the separately entered markup. Check the sensor's VAT basis and units before using it.
 - **Monthly variable rate** uses the VAT basis of the corresponding retail contract. The price applies from the given date within that month only. A change of supplier requires a new rate. Enter a preliminary price for an estimate. To settle it, submit the same date and just the invoiced price. Both values are retained and the invoiced value takes precedence, including zero. A missing monthly rate never falls back to spot.
-- **Grid** has its own VAT basis, transfer charge, monthly fee and demand flag. Set demand to **No** only when known. A demand tariff without a known payable amount prevents a complete total. A submeter agreement may specify a fixed demand payment or an explicit zero share. Site peak calculations are deferred to b6.
+- **Grid** has its own VAT basis, transfer charge, monthly fee and demand flag. Set demand to **No** only when known. A demand tariff without a known payable amount prevents a complete total. A submeter agreement may specify a fixed demand payment or an explicit zero share. Direct subscriptions can use the manual peak rules below.
 - **Billing agreement** in direct mode assigns all measured energy and fees. In submeter mode specify the payable share of measured kWh and each fixed fee independently. Each fixed fee accepts either a percentage of the supplier amount or the agreed payment including VAT. An agreed amount replaces that fee. A zero share requires no supplier fee. No property-wide energy or peak is inferred. The meter reading is used without deductions for individual loads.
 - **Energy tax** requires an explicit selection. Standard and regional rates follow the local calendar year. Manual tax is the net amount after any deduction in SEK/kWh, valid from the chosen date through December 31 unless superseded. No deduction is applied to an override. Add another dated record for subsequent years.
+
+## Automatic monthly average spot price
+
+Select `monthly_average_spot` and a clean Nord Pool area sensor. Check whether it includes VAT. Remove any embedded supplier fee before using a separate fee. The sensor must have usable historical data. No supplier credential or monthly invoice entry is required.
+
+| Model | Energy charge before separate fees |
+| --- | --- |
+| Spot | Sum each increment of billed kWh times its matching interval price |
+| Automatic monthly average spot | Sum price × elapsed seconds, divide by elapsed seconds, then multiply by billed kWh |
+| Monthly variable | Apply the supplied monthly price. A missing rate leaves the result incomplete |
+| Fixed | Apply the dated rate per billed kWh |
+
+For example, two equal intervals at −1 and 3 SEK/kWh give an area rate of 1. With 1 and 3 billed kWh respectively, the area model costs 4 SEK and the individual spot model costs 8 SEK before fees and VAT. The area model is always `estimated` while it approximates the biller's individual weighted price.
+
+Each source uses the full local calendar month through the Recorder cutoff, including periods with no consumption. UTC durations handle 15-minute and hourly prices and both clock changes. No future intervals enter the amount. A year is settled month by month. Changing contracts changes which billed kWh use each price. A missing price interval blocks the automatic total. The card can still show the independent legacy fallback.
+
+The existing Nord Pool service fetch can supply a daily sum of price × seconds for the matching sensor. It requires a complete local day of non-overlapping SEK deliveries. Older extrema alone cannot supply an average. Recorder supplies the remaining days and elapsed current day. No additional supplier calls are scheduled. The ledger retains source, coverage and unrounded daily facts. Matching complete days are reused after restart. An open five-minute bucket stays in memory. Incomplete readings remain retryable.
+
+## Variable retail fees and optional invoices
+
+The retail sum includes energy, signed markup, a separate signed variable amount per billed kWh and the fixed subscription. Supply and variable amounts follow the retail VAT setting. Existing b5 contracts without a separate component retain their previous total. For automatic monthly average pricing, explicitly configure the fee or enter a dated zero if the agreement has none.
+
+| Variable fee choice | When the month has no fee entry |
+| --- | --- |
+| Dated | Use the amount on this retail snapshot |
+| Monthly | Show an incomplete calculation |
+| Monthly with last known estimate | Use the most recent earlier amount within the same retail terms and flag `variable_carried`. Without an earlier amount the result is incomplete |
+
+In **Monthly rates and invoice inputs**, enter the first applicable date in the month. For a full month use day one. A price entered on a later day applies from that day. A new retail snapshot needs its own inputs. The energy price for either monthly model and the separate variable fee can each be preliminary or invoiced. They are selected independently. A monthly fee entry takes priority over a dated variable rate. For the same date the invoiced amount takes precedence over the preliminary amount, including zero. To complete an existing date submit only previously empty fields. Exclude components that are already charged separately.
+
+When updating an existing calculation, adding monthly amounts creates a new revision for that month. Selecting explicit recalculation for the same month in that submission creates just one revision. Open the period to compute it. Superseded records stay in the CE Store. If detailed statistics have expired the engine can reuse retained energy and compatible price or window facts. Unavailable evidence can leave a correction incomplete. This does not revise external costs or CSV history.
+
+`monthly_rate_status` and `variable_cost_sources` describe individual inputs. `tariff_versions` gives their dates. `monthly_average_net_sek_kwh` is keyed by month and sensor, `area_price_sources` lists the origins and `demand_kw` is keyed by month and grid start date. An invoiced price alone does not verify a household bill. The overall status stays `estimated` for any estimate, `incomplete` for missing required data and `calculated` for complete inputs. There is no invoice-verified status.
+
+### Supplier interfaces reviewed
+
+- The [Tibber SDK price and subscription types](https://github.com/tibber/Tibber.SDK.NET/blob/b9c2d4a4d8df3bf58417154192785d3f1871da09/src/Tibber.Sdk/GeneratedEntities.cs#L4084-L4138) expose total, energy and tax. The [pyTibber historical query](https://github.com/Danielhiversen/pyTibber/blob/6c6fb50c923f34eafecf2b24b010a7bd84195ae3/tibber/gql_queries.py#L41-L60) requests a subscription total. Neither establishes the separately billed historical variable component for a particular contract.
+- [HA Nord Pool actions](https://github.com/home-assistant/core/blob/946a3bcf11af37ec9f171c6697bf95b418ae39ab/homeassistant/components/nordpool/services.yaml) cover area prices and indices. They cannot establish a supplier's retail adjustments.
+- Direct access to the Vattenfall, Fortum, Skellefteå Kraft, GodEl and Ei pages was blocked in the development environment. Coverage remains unverified. Automatic import requires documented historical access, contract identity, units, VAT basis, fee scope and revision semantics. No scraping, inferred difference or provider preset is used.
+
+## Subscription and grid rules
+
+Choose one subscription unit per contract. A monthly amount accrues over that month's local calendar days. An annual amount accrues at 1/365 or 1/366 per day. Each change applies on its effective date. Agreed gross monthly payments replace the allocated subscription. A zero share requires no underlying fee.
+
+For a **direct** meter with demand enabled, enter SEK/kW per month, interval length (15, 30 or 60 minutes), peak count (1–31) and whether only one peak per local day is eligible. The engine converts complete, non-overlapping kWh increments to average kW in each clock interval. Repeated autumn hours are distinct. Coarse readings cannot establish shorter peaks. The arithmetic mean of the highest eligible N peaks is multiplied by the applicable price. Only daily candidates are retained. Too few observations or insufficient resolution prevent a total.
+
+One optional local window controls both demand and the alternate transfer rate. Enter whole hours with an exclusive end, including 24 for midnight. Overnight windows are supported. Restrict by calendar month numbers, Monday–Friday and explicit excluded ISO dates. Each local date uses its own restrictions. With no restrictions all hours apply. Outside the window transfer uses the regular rate. A closed season has no direct peak charge. A partly entered window is incomplete. Check the calendar against the provider's tariff before enabling it.
+
+Each grid version has its own monthly peak selection. The fee accrues for applicable days divided by calendar days in the month. Current-month peaks remain estimates. The forecast is withheld when a future demand amount is unknown. Other billing conventions, automatic holiday calendars and provider-specific presets require verification.
+
+For a **submeter**, set the energy share and three fee allocations independently. A zero demand share or an agreed gross monthly payment needs no peak calculation. A positive percentage requires the externally billed gross site amount for the month and applicable grid terms. No tenant peak is used. A possible agreement charges all metered energy with the agreed variable rates and excludes fixed and demand fees. These choices must be entered explicitly. No special treatment applies to individual loads.
 
 ## Swedish energy tax and VAT
 
@@ -55,13 +106,13 @@ A spot sensor must report SEK, kr or öre per Wh, kWh or MWh. Matching uses the 
 
 All calculation amounts are Decimal. VAT-inclusive inputs are divided by 1.25. Apply household VAT of 25% once to the net sum including energy tax. Round only for sensor output. The original net retail and grid subtotals exclude tax and VAT. The fixed and variable breakdown is an alternative grouping of the same charges.
 
-Fixed fees accrue once for each local calendar day included, including an in-progress day, divided by that month's actual length. A mid-month change applies the corresponding daily rate on each side. The provisional forecast multiplies average variable cost for completed days by the number of days in the month and adds scheduled full-month fixed payments once. It does not predict future spot prices or future consumption changes.
+Monthly fees accrue once for each local calendar day included, including an in-progress day, divided by that month's actual length. A mid-month change applies the corresponding daily rate on each side. The provisional forecast multiplies average variable cost for completed days by the number of days in the month and adds scheduled full-month fixed payments once. It does not predict future spot prices or future consumption changes.
 
 | `calculated_cost` keys | Meaning |
 |---|---|
 | `status`, `total_sek` | `calculated`, `estimated` or `incomplete`. Incomplete totals are null. |
 | `retail_net_sek`, `grid_net_sek`, `energy_tax_sek`, `vat_sek` | Components of the gross total |
-| `components_net_sek` | Supply, markup, transfer, tax, fixed retail and grid fees, explicit demand amount |
+| `components_net_sek` | Supply, markup, separate variable fee, transfer, tax, subscriptions and demand |
 | `fixed_gross_sek`, `variable_gross_sek`, `full_month_fixed_gross_sek` | Accrued totals and full-month fixed amount |
 | `measured_kwh`, `billed_kwh` | Recorded increments and allocated usage |
 | `average_sek_kwh`, `marginal_sek_kwh` | Gross all-in and gross variable-only averages per billed kWh. Null at zero billed usage. |
@@ -74,7 +125,7 @@ Fixed fees accrue once for each local calendar day included, including an in-pro
 
 The overview uses `total_sek` only with a finite amount and `calculated` or `estimated` status. Missing engine attributes preserve the original panel. Incomplete inputs keep the external source label and suppress the CE total. The backend's `current_month` (HA local YYYY-MM) gates monthly forecasts. The card waits for the selected period to match the statistics before presenting a new result.
 
-`calculated_cost.breakdown.gross` and `.net` have identical structure. Each contains `items` (supply, markup, retail_fixed, transfer, grid_fixed, tax, demand), `retail`, `grid`, `grid_with_tax`, `fixed`, `variable`, `total`, `average` and `marginal`. Amounts are SEK, rates are SEK per billed kWh. The overview and specification use grid including tax. The chart uses grid excluding tax plus a separate tax segment. The demand item covers explicit terms only.
+`calculated_cost.breakdown.gross` and `.net` have identical structure. Each contains `items` (supply, markup, variable_cost, retail_fixed, transfer, grid_fixed, tax, demand), `retail`, `grid`, `grid_with_tax`, `fixed`, `variable`, `total`, `average` and `marginal`. Amounts are SEK, rates are SEK per billed kWh. The overview and specification use grid including tax. The chart uses grid excluding tax plus a separate tax segment. The demand item follows the selected billing agreement.
 
 For each basis Python rounds the full Decimal total to öre using half-up rounding. It distributes residual öre to items by signed rounding error and derives subtotals from those items. This keeps both groupings additive for negative prices and discounts. Display VAT equals rounded gross minus rounded net. Rates use unrounded amounts. Daily records remain unchanged. A missing component leaves its subtotal unknown. A known zero remains visible.
 

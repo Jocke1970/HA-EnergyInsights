@@ -332,3 +332,150 @@ class LedgerTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(data.cost_history)
         self.assertTrue(data.calculated_cost["history_error"])
         self.assertEqual(data.calculated_cost["total_sek"], 5.1)
+
+    def automatic(self):
+        self.entry.data["contract_history"]["retail"][0].update(
+            price_model="monthly_average_spot",
+            variable_mode="dated",
+            variable_sek_kwh="0",
+        )
+
+    async def test_monthly_restart_revision_and_purged_recorder(self):
+        self.automatic()
+        ledger = self.ledger()
+        out = await ledger.async_period(START, END, NOW)
+        self.assertEqual(out["status"], "estimated")
+        self.assertEqual(out["total_sek"], 489.6)
+        again = self.ledger()
+        self.assertEqual(await again.async_period(START, END, NOW), out)
+        again.statistics.assert_not_awaited()
+        self.entry.data["cost_revisions"] = {"2026-12": 1}
+        self.entry.data["contract_history"]["monthly"] = [
+            dict(DATE, invoiced_sek_kwh=".50", invoiced_variable_sek_kwh="0.14")
+        ]
+        again.statistics = AsyncMock(return_value={})
+        settled = await again.async_period(START, END, NOW)
+        self.assertEqual(settled["status"], "calculated")
+        self.assertEqual(settled["total_sek"], 360)
+        self.assertEqual(settled["monthly_rate_status"], ["invoiced"])
+        self.assertEqual(again.records["2026-12-01@0"]["average_source"], SPOT)
+        self.assertEqual(
+            again.records["2026-12-01@1"]["variable_cost_source"], "invoiced"
+        )
+
+    async def test_area_cache_exact_source_and_time_only(self):
+        self.automatic()
+        ledger = self.ledger()
+        integral = {
+            "start": int(START.timestamp()),
+            "seconds": 86400,
+            "weighted": "-43200",
+            "origin": "nordpool",
+        }
+        ledger.price_cache = (SPOT, {"2026-12-01": {"integral": integral}})
+        ledger.statistics = AsyncMock(side_effect=[{METER: readings()[METER]}, {}])
+        out = await ledger.async_period(START, END, NOW)
+        self.assertEqual(
+            out["monthly_average_net_sek_kwh"], {"2026-12:sensor.rate": -0.5}
+        )
+        self.assertEqual(ledger.statistics.await_args_list[0].args[0], {METER})
+        self.assertEqual(out["total_sek"], -50.4)
+        self.assertEqual(
+            ledger.records["2026-12-01@0"]["areas"][SPOT]["origin"], "nordpool"
+        )
+
+    async def test_nordpool_cache_rejects_missing_delivery(self):
+        config = {
+            "currency": "SEK",
+            "area": "SE3",
+            "divisor": 1000,
+            "precision": 3,
+            "price_in_cents": False,
+            "vat_rate": 0.25,
+        }
+        source = SimpleNamespace(
+            hass=self.hass,
+            _parse_price_time=EnergyInsightsCoordinator._parse_price_time,
+            _convert_nordpool_price=EnergyInsightsCoordinator._convert_nordpool_price,
+        )
+        entries = [
+            {
+                "deliveryStart": START + timedelta(minutes=i * 15),
+                "deliveryEnd": START + timedelta(minutes=(i + 1) * 15),
+                "entryPerArea": {"SE3": "-1000"},
+            }
+            for i in range(96)
+        ]
+        with patch.object(
+            type(self.hass.services),
+            "async_call",
+            new=AsyncMock(return_value={"multiAreaEntries": entries}),
+        ):
+            _, day, _ = await EnergyInsightsCoordinator._fetch_nordpool_day(
+                source, START.date(), config
+            )
+            self.assertEqual(float(day["integral"]["weighted"]), -108000)
+            entries.pop(42)
+            _, day, _ = await EnergyInsightsCoordinator._fetch_nordpool_day(
+                source, START.date(), config
+            )
+            self.assertNotIn("integral", day)
+
+    async def test_daily_peak_candidates_survive_restart(self):
+        self.entry.data["contract_history"]["grid"][0].update(
+            demand_charge_applies=True,
+            interval_minutes=15,
+            peak_count=1,
+            demand_sek_kw="31",
+            one_peak_per_day=True,
+        )
+        ledger = self.ledger()
+        out = await ledger.async_period(START, END, NOW)
+        self.assertEqual(out["demand_kw"], {"2026-12:2026-12-01": 12})
+        self.assertEqual(out["total_sek"], 501.6)
+        again = self.ledger()
+        self.assertEqual(await again.async_period(START, END, NOW), out)
+        again.statistics.assert_not_awaited()
+
+    async def test_same_open_bucket_reused_but_new_bucket_is_read(self):
+        self.automatic()
+        ledger = self.ledger()
+        ledger.statistics = AsyncMock(side_effect=[readings(), {}, readings(), {}])
+        now = START + timedelta(minutes=30)
+        a = await ledger.async_period(START, now, now)
+        b = await ledger.async_period(START, now, now)
+        self.assertEqual(a, b)
+        self.assertEqual(ledger.statistics.await_count, 2)
+        self.assertEqual(a["measured_kwh"], 5)
+        later = now + timedelta(minutes=5)
+        c = await ledger.async_period(START, later, later)
+        self.assertEqual(c["measured_kwh"], 6)
+        self.assertEqual(ledger.statistics.await_count, 4)
+        self.assertFalse(ledger.records)
+
+    async def test_retain_exact_grid_facts_when_settling_after_purge(self):
+        self.automatic()
+        self.entry.data["contract_history"]["grid"][0].update(
+            demand_charge_applies=True,
+            interval_minutes=15,
+            peak_count=1,
+            demand_sek_kw="31",
+            one_peak_per_day=True,
+            window_start=8,
+            window_end=10,
+            window_transfer_sek_kwh="1.25",
+        )
+        ledger = self.ledger()
+        first = await ledger.async_period(START, END, NOW)
+        self.assertEqual(first["components_net_sek"]["transfer"], 24)
+        # Two updates before the period is opened, so there is no @1 day.
+        self.entry.data["cost_revisions"] = {"2026-12": 2}
+        self.entry.data["contract_history"]["monthly"] = [
+            dict(DATE, invoiced_sek_kwh="0.5")
+        ]
+        again = self.ledger()
+        again.statistics = AsyncMock(return_value={})
+        out = await again.async_period(START, END, NOW)
+        self.assertEqual(out["demand_kw"], first["demand_kw"])
+        self.assertEqual(out["components_net_sek"]["transfer"], 24)
+        self.assertEqual(out["total_sek"], 351.6)

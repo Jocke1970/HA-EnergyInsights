@@ -36,6 +36,7 @@ from .contracts import (
     DuplicateEffectiveDate,
     PriceModel,
     TaxMode,
+    VariableMode,
     VatBasis,
     record_from_form,
 )
@@ -59,7 +60,14 @@ def _when(key, field, value):
     marker = getattr(data_entry_flow, "Optional", None)
     if marker is None:
         return probatio.Optional(key)
-    return marker(key, visible={"field": field, "value": value})
+    return marker(
+        key,
+        visible={
+            "field": field,
+            "value": value,
+            "operator": "in" if isinstance(value, list) else "eq",
+        },
+    )
 
 
 def _contract_schema(name: str) -> probatio.Schema:
@@ -71,22 +79,54 @@ def _contract_schema(name: str) -> probatio.Schema:
         fields[probatio.Optional("provider")] = selector.TextSelector()
         fields[probatio.Optional("vat_basis")] = _choice("vat_basis", VatBasis)
         fields[probatio.Optional("monthly_fee_sek")] = selector.TextSelector()
+        fields[probatio.Optional("annual_fee_sek")] = selector.TextSelector()
     if name == "retail":
         fields[probatio.Optional("price_model")] = _choice("price_model", PriceModel)
         fields[_when("fixed_price_sek_kwh", "price_model", "fixed")] = (
             selector.TextSelector()
         )
         fields[probatio.Optional("markup_sek_kwh")] = selector.TextSelector()
-        fields[_when("price_entity", "price_model", "spot")] = _sensor_selector()
+        fields[
+            _when("price_entity", "price_model", ["spot", "monthly_average_spot"])
+        ] = _sensor_selector()
+        fields[probatio.Optional("variable_mode")] = _choice(
+            "variable_mode", VariableMode
+        )
+        fields[_when("variable_sek_kwh", "variable_mode", "dated")] = (
+            selector.TextSelector()
+        )
     elif name == "grid":
         fields[probatio.Optional("fuse_ampere")] = selector.TextSelector()
         fields[probatio.Optional("transfer_sek_kwh")] = selector.TextSelector()
         fields[probatio.Optional("demand_charge_applies")] = _choice(
             "demand_charge_applies", ("yes", "no")
         )
+        for key in ("demand_sek_kw", "peak_count"):
+            fields[_when(key, "demand_charge_applies", "yes")] = selector.TextSelector()
+        fields[_when("interval_minutes", "demand_charge_applies", "yes")] = _choice(
+            "interval_minutes", ("15", "30", "60")
+        )
+        fields[_when("one_peak_per_day", "demand_charge_applies", "yes")] = _choice(
+            "yes_no", ("yes", "no")
+        )
+        for key in (
+            "window_transfer_sek_kwh",
+            "window_start",
+            "window_end",
+            "active_months",
+            "excluded_dates",
+        ):
+            fields[probatio.Optional(key)] = selector.TextSelector()
+        fields[probatio.Optional("weekdays_only")] = _choice("yes_no", ("yes", "no"))
     elif name == "monthly":
         fields[probatio.Optional("preliminary_sek_kwh")] = selector.TextSelector()
         fields[probatio.Optional("invoiced_sek_kwh")] = selector.TextSelector()
+        for key in (
+            "preliminary_variable_sek_kwh",
+            "invoiced_variable_sek_kwh",
+            "site_demand_gross_sek",
+        ):
+            fields[probatio.Optional(key)] = selector.TextSelector()
     elif name == "tax":
         fields[probatio.Optional("tax_mode")] = _choice("tax_mode", TaxMode)
         fields[_when("tax_sek_kwh", "tax_mode", "manual")] = selector.TextSelector()
@@ -271,6 +311,21 @@ class EnergyInsightsConfigFlow(ConfigFlow, domain=DOMAIN):
             return self._contract_form(user_input, "duplicate_date")
         except ValueError:
             return self._contract_form(user_input, f"invalid_{name}")
+        if (
+            name == "monthly"
+            and self._original
+            and (
+                self._original.get(CONF_COST_ENGINE)
+                or self._original.get(CONF_CONTRACT_HISTORY, {}).get("retail")
+            )
+            and any(v for k, v in user_input.items() if k != "effective_from")
+        ):
+            # Preserve the old day records even when settling an earlier estimate.
+            month = record.effective_from.isoformat()[:7]
+            prior = self._original.get(CONF_COST_REVISIONS, {})
+            revisions = dict(self._sources.get(CONF_COST_REVISIONS, prior))
+            revisions[month] = prior.get(month, 0) + 1
+            self._sources[CONF_COST_REVISIONS] = revisions
         self._pending.pop(0)
         if not self._pending:
             self._sources[CONF_CONTRACT_HISTORY] = self._history.to_dict()

@@ -440,3 +440,351 @@ class DashboardTests(unittest.TestCase):
             "Next",
         )
         self.assertIsNone(dashboard.contract_details(history, DAY - timedelta(days=1)))
+
+
+AUTO = replace(
+    SPOT,
+    price_model=c.PriceModel.MONTHLY_AVERAGE_SPOT,
+    variable_mode=c.VariableMode.DATED,
+    variable_sek_kwh=D("0.02"),
+)
+ZERO = c.FixedFeeAllocation(percent=D(0))
+TENANT = c.BillingAgreement(DAY, c.BillingMode.SUBMETER, ZERO, ZERO, ZERO, D(100))
+AUTO_HISTORY = replace(BASE, retail=(AUTO,), billing=(TENANT,))
+PEAK = replace(
+    GRID,
+    demand_charge_applies=True,
+    interval_minutes=60,
+    peak_count=2,
+    demand_sek_kw=D("38.75"),
+    one_peak_per_day=True,
+)
+
+
+def profile(history, day=DAY, values=(1, 3), prices=(-2, 2), seconds=900):
+    start = engine.bounds(day, TZ)[0]
+
+    def series(data):
+        return [
+            Interval(start + i * seconds, start + (i + 1) * seconds, D(v))
+            for i, v in enumerate(data)
+        ]
+
+    return engine.calculate_day(
+        history,
+        day,
+        TZ,
+        series(values),
+        {SPOT.price_entity: series(prices)},
+        until=start + seconds * len(values),
+    )
+
+
+class MonthlyPricingTests(unittest.TestCase):
+    def test_area_versus_personal_and_future(self):
+        for contract, expected in [(AUTO, 0), (SPOT, 4)]:
+            row = profile(
+                replace(AUTO_HISTORY, retail=(contract,)), prices=(-2, 2, 100)
+            )
+            out = engine.summarize([row])
+            self.assertEqual(out["components_net_sek"]["supply"], expected)
+            self.assertEqual(out["billed_kwh"], 4)
+            self.assertEqual(out["fixed_gross_sek"], 0)
+        out = engine.summarize([profile(AUTO_HISTORY)])
+        self.assertEqual(out["status"], "estimated")
+        self.assertEqual(out["components_net_sek"]["variable_cost"], 0.08)
+        self.assertEqual(out["total_sek"], 3.4)
+
+    def test_duration_not_average_of_daily_averages(self):
+        first = profile(AUTO_HISTORY, values=[0] * 24, prices=[-1] * 24, seconds=3600)
+        second = profile(
+            AUTO_HISTORY, DAY.replace(day=2), values=[5] * 4, prices=[4] * 4
+        )
+        before = json.dumps(first)
+        result = engine.summarize([second, first])
+        self.assertEqual(
+            result["monthly_average_net_sek_kwh"], {"2026-12:sensor.spot": -0.8}
+        )
+        self.assertEqual(result["components_net_sek"]["supply"], -16)
+        self.assertEqual(json.dumps(first), before)
+
+    def test_mixed_intervals_midmonth_model_change_and_allocation(self):
+        later = DAY.replace(day=2)
+        h = replace(
+            AUTO_HISTORY,
+            retail=(RETAIL, replace(AUTO, effective_from=later)),
+            billing=(replace(TENANT, measured_energy_share_percent=D(50)),),
+        )
+        first = profile(h, values=[1] * 24, prices=[1] * 24, seconds=3600)
+        start = engine.bounds(later, TZ)[0]
+        second = engine.calculate_day(
+            h,
+            later,
+            TZ,
+            [Interval(start, start + 4500, D(10))],
+            {
+                SPOT.price_entity: [
+                    Interval(start, start + 900, D(-1)),
+                    Interval(start + 900, start + 4500, D(2)),
+                ]
+            },
+            until=start + 4500,
+        )
+        out = engine.summarize([first, second])
+        self.assertEqual(out["measured_kwh"], 34)
+        self.assertEqual(out["billed_kwh"], 17)
+        self.assertEqual(out["components_net_sek"]["supply"], 17.1)
+        self.assertEqual(out["components_net_sek"]["variable_cost"], 0.1)
+        self.assertEqual(
+            out["monthly_average_net_sek_kwh"],
+            {"2026-12:sensor.spot": round(103 / 101, 6)},
+        )
+
+    def test_dst_months_and_year_boundary(self):
+        rows = []
+        for first, count, hours in [
+            (date(2027, 3, 1), 31, 743),
+            (date(2027, 10, 1), 31, 745),
+        ]:
+            month = []
+            for n in range(count):
+                day = first + timedelta(days=n)
+                start, end = engine.bounds(day, TZ)
+                price = D(1) if end - start == 86400 else D(0)
+                month.append(
+                    engine.calculate_day(
+                        AUTO_HISTORY,
+                        day,
+                        TZ,
+                        [Interval(start, end, D(1))],
+                        {SPOT.price_entity: [Interval(start, end, price)]},
+                    )
+                )
+            self.assertEqual(sum(r["seconds"] for r in month), hours * 3600)
+            rate = engine.summarize(month)["monthly_average_net_sek_kwh"]
+            self.assertEqual(next(iter(rate.values())), round(720 / hours, 6))
+            rows.extend(month)
+        self.assertEqual(len(engine.summarize(rows)["monthly_average_net_sek_kwh"]), 2)
+        out = engine.summarize(
+            [
+                profile(AUTO_HISTORY, prices=(1, 1)),
+                profile(AUTO_HISTORY, date(2027, 1, 1), prices=(2, 2)),
+            ]
+        )
+        self.assertEqual(out["components_net_sek"]["supply"], 12)
+
+    def test_area_price_gaps_block_total_even_without_usage_in_gap(self):
+        out = engine.summarize([profile(AUTO_HISTORY, values=(1, 0), prices=(1,))])
+        self.assertEqual(out["status"], "incomplete")
+        self.assertIn("price_gap", out["issues"])
+        self.assertEqual(out["coverage_percent"], 50)
+        self.assertIsNone(out["total_sek"])
+        self.assertIsNone(
+            engine.summarize([profile(AUTO_HISTORY, DAY.replace(day=2))])["total_sek"]
+        )
+
+    def test_optional_invoice_components_and_vat(self):
+        gross = replace(
+            AUTO,
+            vat_basis=GROSS,
+            variable_mode=c.VariableMode.MONTHLY,
+            variable_sek_kwh=None,
+        )
+        h = replace(AUTO_HISTORY, retail=(gross,))
+        self.assertIn("retail.variable_sek_kwh", result(h)["missing"])
+        h = h.append(
+            c.MonthlyRate(DAY, D("1.25"), preliminary_variable_sek_kwh=D("0.125"))
+        )
+        self.assertEqual(result(h)["status"], "estimated")
+        h = h.append(c.MonthlyRate(DAY, invoiced_sek_kwh=D("-1.25")))
+        self.assertEqual(result(h)["status"], "estimated")
+        h = h.append(c.MonthlyRate(DAY, invoiced_variable_sek_kwh=D(0)))
+        out = result(h)
+        self.assertEqual(out["status"], "calculated")
+        self.assertEqual(out["variable_cost_sources"], ["invoiced"])
+        self.assertEqual(out["components_net_sek"]["supply"], -10)
+        self.assertEqual(out["components_net_sek"]["variable_cost"], 0)
+        self.assertEqual(out["total_sek"], -4.5)
+        self.assertEqual(out["vat_sek"], -0.90)
+        with self.assertRaises(c.DuplicateEffectiveDate):
+            h.append(c.MonthlyRate(DAY, invoiced_variable_sek_kwh=D(1)))
+
+    def test_carried_fee_is_explicit_scoped_and_never_looks_forward(self):
+        terms = replace(RETAIL, variable_mode=c.VariableMode.LATEST)
+        jan = date(2027, 1, 1)
+        h = replace(BASE, retail=(terms,)).append(
+            c.MonthlyRate(DAY, invoiced_variable_sek_kwh=D(".1275"))
+        )
+        h = h.append(c.MonthlyRate(jan.replace(day=2), invoiced_variable_sek_kwh=D(8)))
+        out = result(h, day=jan)
+        self.assertEqual(out["variable_cost_sources"], ["carried_invoiced"])
+        self.assertIn("variable_carried", out["estimates"])
+        self.assertIn("variable_cost:2026-12-01", out["tariff_versions"])
+        self.assertEqual(out["components_net_sek"]["variable_cost"], 1.28)
+        self.assertIsNone(
+            result(h.append(replace(terms, effective_from=jan)), day=jan)["total_sek"]
+        )
+        self.assertIsNone(
+            result(
+                replace(
+                    h, retail=(replace(terms, variable_mode=c.VariableMode.MONTHLY),)
+                ),
+                day=jan,
+            )["total_sek"]
+        )
+
+    def test_b5_ledger_and_optional_fields(self):
+        old = dayrow()
+        old["net"].pop("variable_cost")
+        self.assertEqual(engine.summarize([old]), result())
+        wire = BASE.to_dict()
+        for key in ("annual_fee_sek", "variable_mode", "variable_sek_kwh"):
+            wire["retail"][0].pop(key, None)
+        self.assertEqual(c.ContractHistory.from_dict(wire), BASE)
+
+    def test_annual_fees_leap_days_changes_and_allocation(self):
+        for d, length in [(DAY, 365), (date(2028, 2, 29), 366)]:
+            h = replace(
+                BASE,
+                retail=(
+                    replace(RETAIL, monthly_fee_sek=None, annual_fee_sek=D(length)),
+                ),
+                grid=(
+                    replace(
+                        GRID, monthly_fee_sek=None, annual_fee_sek=D(length) * D("1.25")
+                    ),
+                ),
+                billing=(
+                    replace(
+                        TENANT,
+                        retail_fixed=c.FixedFeeAllocation(percent=D(50)),
+                        grid_fixed=c.FixedFeeAllocation(percent=D(100)),
+                    ),
+                ),
+            )
+            self.assertEqual(result(h, day=d)["fixed_gross_sek"], 1.88)
+            self.assertEqual(
+                engine.month_fees(h, d), D("1.875") * (31 if d == DAY else 29)
+            )
+            changed = replace(
+                h.retail[0],
+                effective_from=d + timedelta(days=1),
+                annual_fee_sek=D(length) * 2,
+            )
+            self.assertEqual(
+                result(h.append(changed), day=changed.effective_from)[
+                    "fixed_gross_sek"
+                ],
+                2.5,
+            )
+        with self.assertRaises(ValueError):
+            replace(GRID, annual_fee_sek=D(0))
+
+
+class PeakTests(unittest.TestCase):
+    def test_top_distinct_days_and_daily_proration(self):
+        h = replace(BASE, grid=(PEAK,))
+        a = profile(h, values=[4, 5] + [0] * 22, seconds=3600)
+        b = profile(h, DAY.replace(day=2), values=[1] * 24, seconds=3600)
+        self.assertIn("demand_coverage", engine.summarize([a])["issues"])
+        out = engine.summarize([a, b])
+        self.assertEqual(out["components_net_sek"]["demand"], 6)
+        self.assertIn("demand_pending", out["estimates"])
+        self.assertIsNone(engine.month_fees(h, DAY))
+        h = replace(BASE, grid=(replace(PEAK, one_peak_per_day=False),))
+        out = engine.summarize([profile(h, values=[4, 5] + [0] * 22, seconds=3600)])
+        self.assertEqual(out["components_net_sek"]["demand"], 4.5)
+
+    def test_demand_whole_month_and_change(self):
+        grid = replace(PEAK, peak_count=1)
+        h = replace(
+            BASE,
+            grid=(
+                grid,
+                replace(
+                    grid, effective_from=DAY.replace(day=16), demand_sek_kw=D("77.5")
+                ),
+            ),
+        )
+        out = engine.summarize(
+            [
+                profile(h, DAY.replace(day=i), values=[2] * 24, seconds=3600)
+                for i in range(1, 32)
+            ]
+        )
+        self.assertEqual(out["status"], "calculated")
+        self.assertEqual(out["components_net_sek"]["demand"], 94)
+        self.assertEqual(len(out["demand_kw"]), 2)
+
+    def test_clock_window_weekends_seasons_and_exceptions(self):
+        grid = replace(
+            GRID,
+            window_transfer_sek_kwh=D("1.25"),
+            window_start=22,
+            window_end=2,
+            weekdays_only=True,
+            active_months="11,12,1",
+            excluded_dates="2026-12-02",
+        )
+        h = replace(BASE, grid=(grid,))
+        for day, amount in [
+            (DAY, 8),
+            (DAY.replace(day=2), 4.8),
+            (DAY.replace(day=5), 4.8),
+            (date(2027, 3, 1), 4.8),
+        ]:
+            row = profile(h, day, values=[1] * 24, seconds=3600)
+            self.assertEqual(
+                engine.summarize([row])["components_net_sek"]["transfer"], amount
+            )
+        self.assertIn("transfer_interval", result(h)["issues"])
+
+    def test_submeter_never_sets_site_peaks(self):
+        tenant = replace(TENANT, demand_fixed=c.FixedFeeAllocation(percent=D(20)))
+        h = replace(BASE, grid=(PEAK,), billing=(tenant,))
+        self.assertIsNone(result(h)["total_sek"])
+        self.assertEqual(result(h)["demand_kw"], {})
+        h = h.append(c.MonthlyRate(DAY, site_demand_gross_sek=D("387.5")))
+        self.assertEqual(result(h)["components_net_sek"]["demand"], 2)
+        self.assertEqual(result(h, kwh=500)["components_net_sek"]["demand"], 2)
+        self.assertEqual(result(replace(h, billing=(TENANT,)))["fixed_gross_sek"], 0)
+        self.assertIsNone(result(h, day=date(2027, 1, 1))["total_sek"])
+
+    def test_no_invented_quarter_peaks(self):
+        grid = replace(PEAK, interval_minutes=15, peak_count=1)
+        h = replace(BASE, grid=(grid,))
+        out = engine.summarize([profile(h, values=[1], seconds=3600)])
+        self.assertIsNone(out["total_sek"])
+        self.assertIn("demand_interval", out["issues"])
+        out = engine.summarize([profile(h, values=[1, 2], seconds=900)])
+        self.assertEqual(out["components_net_sek"]["demand"], 8)
+        out = engine.summarize([profile(h, values=[1, 2], seconds=300)])
+        self.assertIsNone(out["total_sek"])
+
+    def test_dst_repeated_hour_is_two_real_intervals(self):
+        day = date(2027, 10, 31)
+        grid = replace(PEAK, one_peak_per_day=False, window_start=2, window_end=3)
+        h = replace(BASE, grid=(grid,))
+        rows = [
+            profile(h, day.replace(day=i), values=[0] * 24, seconds=3600)
+            for i in range(1, 31)
+        ]
+        rows.append(profile(h, day, values=[0, 0, 3, 7] + [0] * 21, seconds=3600))
+        out = engine.summarize(rows)
+        self.assertEqual(out["status"], "calculated")
+        self.assertEqual(out["demand_kw"], {"2027-10:2026-12-01": 5})
+        self.assertEqual(out["components_net_sek"]["demand"], 155)
+
+    def test_invalid_tariffs_and_annual_monthly_exclusion(self):
+        for fields in (
+            {"peak_count": 0},
+            {"interval_minutes": 20},
+            {"window_end": 25},
+            {"window_start": 2, "window_end": 2},
+            {"active_months": "1,13"},
+            {"excluded_dates": "2027-02-29"},
+        ):
+            with self.subTest(fields=fields), self.assertRaises(ValueError):
+                replace(PEAK, **fields)
+        with self.assertRaises(ValueError):
+            replace(RETAIL, annual_fee_sek=D(365))

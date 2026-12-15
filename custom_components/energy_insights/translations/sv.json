@@ -29,7 +29,7 @@
           "history_start": "Första månad som ska visas i periodväljaren.",
           "price_net": "Valfritt entity-id för elpris exklusive skatt och moms, t.ex. sensor.nordpool_kwh_se3_sek_2_10_025. Används för månads- och årsrekord.",
           "add_contracts": "Välj vilka villkor du vill registrera. Lämna tomt för att behålla nuvarande villkor.",
-          "cost_engine": "Visa beräknade kostnader separat i statistiksensorn. Befintliga kostnadssensorer och kortet påverkas inte."
+          "cost_engine": "Använd kostnadsmotorns totalsumma i kortet när underlaget räcker. Befintliga kostnadssensorer finns kvar som reserv."
         }
       },
       "reconfigure": {
@@ -51,13 +51,13 @@
         },
         "data_description": {
           "add_contracts": "Välj vilka villkor du vill registrera. Lämna tomt för att behålla nuvarande villkor.",
-          "cost_engine": "Visa beräknade kostnader separat i statistiksensorn. Befintliga kostnadssensorer och kortet påverkas inte.",
+          "cost_engine": "Använd kostnadsmotorns totalsumma i kortet när underlaget räcker. Befintliga kostnadssensorer finns kvar som reserv.",
           "recalculate_month": "Välj ett datum i månaden för att skapa en ny beräkningsversion med tillgängliga mätdata. Tidigare version bevaras. Lämna tomt i normala fall."
         }
       },
       "retail": {
         "title": "Elhandel",
-        "description": "Sparade startdatum • {dates}\n\nAnge alla kända villkor för det nya datumet. Tomma fält betyder okänt. Ange 0 för noll. Ange fast elpris endast för fastprisavtal.",
+        "description": "Sparade startdatum • {dates}\n\nAnge alla kända villkor för det nya datumet. Tomma fält betyder okänt. Ange 0 för noll. Ange fast elpris endast för fastprisavtal. Månadsmedelspot är ett tidsvägt områdespris. Ange även hur rörlig kostnad ska beräknas. Välj daterat belopp och ange 0 om kostnaden saknas enligt avtalet.",
         "data": {
           "effective_from": "Gäller från och med",
           "provider": "Företag",
@@ -66,7 +66,10 @@
           "price_model": "Prismodell",
           "fixed_price_sek_kwh": "Fast elpris (kr/kWh)",
           "markup_sek_kwh": "Påslag eller rabatt (kr/kWh)",
-          "price_entity": "Extern prissensor"
+          "price_entity": "Extern prissensor",
+          "annual_fee_sek": "Fast årsavgift i stället för månadsavgift (kr/år)",
+          "variable_mode": "Separat rörlig elhandelskostnad",
+          "variable_sek_kwh": "Daterad rörlig kostnad (kr/kWh)"
         },
         "data_description": {
           "price_entity": "Ange ett rent spotpris utan påslag eller skatt. Momsvalet gäller även spotpriset."
@@ -74,7 +77,7 @@
       },
       "grid": {
         "title": "Elnät",
-        "description": "Sparade startdatum • {dates}\n\nAnge alla kända villkor för det nya datumet. Tomma fält betyder okänt. Ange 0 för noll. Lämna frågan om effektavgift tom om du är osäker.",
+        "description": "Sparade startdatum • {dates}\n\nAnge alla kända villkor för det nya datumet. Tomma fält betyder okänt. Ange 0 för noll. Lämna frågan om effektavgift tom om du är osäker. Tidsfönstret gäller effekt och det alternativa överföringspriset. Utan begränsningar gäller alla timmar. Bara direktavtal använder egna effekttoppar.",
         "data": {
           "effective_from": "Gäller från och med",
           "provider": "Företag",
@@ -82,7 +85,18 @@
           "monthly_fee_sek": "Fast avgift (kr/månad)",
           "fuse_ampere": "Huvudsäkring (A)",
           "transfer_sek_kwh": "Överföringsavgift (kr/kWh)",
-          "demand_charge_applies": "Gäller effektavgift?"
+          "demand_charge_applies": "Gäller effektavgift?",
+          "annual_fee_sek": "Fast årsavgift i stället för månadsavgift (kr/år)",
+          "demand_sek_kw": "Effektpris (kr/kW per månad)",
+          "interval_minutes": "Mätintervall för effekt",
+          "peak_count": "Antal toppar i medelvärdet (1–31)",
+          "one_peak_per_day": "Högst en topp per dygn",
+          "window_transfer_sek_kwh": "Överföringspris inom tidsfönstret (kr/kWh)",
+          "window_start": "Från hel timme (0–23)",
+          "window_end": "Till hel timme, exklusive (1–24)",
+          "active_months": "Aktiva månader (t.ex. 11,12,1,2)",
+          "weekdays_only": "Endast måndag–fredag",
+          "excluded_dates": "Undantagna datum (ÅÅÅÅ-MM-DD, separera med komma)"
         }
       },
       "billing": {
@@ -101,12 +115,15 @@
         }
       },
       "monthly": {
-        "title": "Rörligt månadspris",
-        "description": "Sparade startdatum • {dates}\\n\\nAnge leverantörens pris före separat påslag med elhandelsavtalets momsval. Gäller bara vald månad från angivet datum. För att slutreglera ett preliminärt pris anger du samma datum och enbart fakturerat pris.",
+        "title": "Månadspriser och fakturauppgifter",
+        "description": "Sparade datum • {dates}\n\nFrivilliga uppgifter från valt datum inom månaden. Ange elpriset före separat påslag och rörlig kostnad. Använd elhandelns momsval. Komplettera samma datum med enbart nya värden. Nya månadsuppgifter kan skapa en ny beräkningsrevision.",
         "data": {
           "effective_from": "Gäller från och med",
           "preliminary_sek_kwh": "Preliminärt pris (kr/kWh)",
-          "invoiced_sek_kwh": "Fakturerat pris (kr/kWh)"
+          "invoiced_sek_kwh": "Fakturerat pris (kr/kWh)",
+          "preliminary_variable_sek_kwh": "Preliminär rörlig kostnad (kr/kWh)",
+          "invoiced_variable_sek_kwh": "Fakturerad rörlig kostnad (kr/kWh)",
+          "site_demand_gross_sek": "Fastighetens fakturerade effektavgift inkl. moms (kr/månad)"
         }
       },
       "tax": {
@@ -128,10 +145,10 @@
     "error": {
       "entity_not_found": "Entiteten finns inte i Home Assistant.",
       "duplicate_date": "Det finns redan villkor för detta startdatum. Välj ett annat datum.",
-      "invalid_retail": "Kontrollera beloppen och prismodellen. Bara påslaget får vara negativt. Fast elpris kräver fastprisavtal.",
-      "invalid_grid": "Avgifter måste vara minst noll. Ange huvudsäkringen som ett positivt heltal.",
+      "invalid_retail": "Kontrollera prismodell och belopp. Ange antingen månadsavgift eller årsavgift.",
+      "invalid_grid": "Kontrollera avgifter, tidsfönster och effektvillkor. Ange högst en fast avgift.",
       "invalid_billing": "Ange 0–100 % eller ett belopp på minst noll per avgift. Fyll inte i båda fälten för samma avgift.",
-      "invalid_monthly": "Kontrollera månadspriset. Vid slutreglering anges bara det fakturerade priset.",
+      "invalid_monthly": "Kontrollera månadsuppgifterna. Komplettera bara med nya värden.",
       "invalid_tax": "Ange ett manuellt belopp på minst noll."
     }
   },
@@ -153,7 +170,7 @@
         "retail": "Elhandel",
         "grid": "Elnät",
         "billing": "Debiteringsavtal",
-        "monthly": "Rörligt månadspris",
+        "monthly": "Månadspriser och fakturauppgifter",
         "tax": "Energiskatt"
       }
     },
@@ -167,7 +184,8 @@
       "options": {
         "spot": "Spotpris",
         "fixed": "Fast pris",
-        "monthly_variable": "Rörligt månadspris"
+        "monthly_variable": "Rörligt månadspris",
+        "monthly_average_spot": "Automatiskt månadsmedelspotpris"
       }
     },
     "mode": {
@@ -187,6 +205,26 @@
         "standard": "Ordinarie",
         "regional": "Regional nedsättning",
         "manual": "Manuell"
+      }
+    },
+    "variable_mode": {
+      "options": {
+        "dated": "Daterat belopp",
+        "monthly": "Månadsuppgift krävs",
+        "latest": "Månadsuppgift eller senast kända värde som uppskattning"
+      }
+    },
+    "interval_minutes": {
+      "options": {
+        "15": "15 min",
+        "30": "30 min",
+        "60": "60 min"
+      }
+    },
+    "yes_no": {
+      "options": {
+        "yes": "Ja",
+        "no": "Nej"
       }
     }
   },

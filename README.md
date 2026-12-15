@@ -2,8 +2,8 @@
 
 Home Assistant integration for advanced electricity usage, cost and historical energy insights.
 
-> **Development version** `2026.12.0b5` (unreleased)<br>
-> **HACS beta** `2026.12.0b4`<br>
+> **Development version** `2026.12.0b6` (unreleased)<br>
+> **HACS beta** `2026.12.0b5`<br>
 > **Latest stable:** **2026.10.0 / v2026.10.0**
 
 ## Goal
@@ -51,21 +51,23 @@ The Python integration currently provides:
 
 Enable **Cost engine** in setup or reconfiguration to calculate supplier charges, grid charges, energy tax, VAT and the agreed share of costs. Results appear separately under `calculated_cost` on the statistics sensor. By default the card uses your existing gross and net sensors. After opt-in, a complete or estimated result replaces those amounts in the overview. An incomplete result keeps the original costs with a source label and a notice.
 
+On dev, **Automatic monthly average spot price** estimates the area price from elapsed intervals. It supports a separate variable fee and optional monthly invoice inputs. Existing contracts keep their pricing model. Annual subscriptions and time-dependent grid and demand rates are optional. A submeter cannot establish a property peak.
+
 Select **Energy tax** to choose ordinary, reduced or manual rates. For monthly variable contracts, record a preliminary or invoiced monthly rate separately. Missing data prevents a complete total. See [Cost engine](docs/COST_ENGINE.md) for units, billing rules, the source inventory, tax references, quality and correction steps.
 
 ## Contract history
 
 During setup or **Reconfigure**, use **Add contract terms** to select electricity supply, grid, billing agreement or any combination. Leave the selection empty to keep the current setup. Existing installations require no migration. Recording terms leaves external totals unchanged and does not enable the cost engine.
 
-Each selected section requires only a local start date. Enter all known terms for that date. Blank values remain unknown, including VAT, fuse rating, demand charges and the billing mode. Enter `0` for an agreed zero amount. Amounts use SEK/month or SEK/kWh as labelled, with a decimal point or comma. For each fixed fee use either 0–100% or an agreed monthly amount. A measured energy share is independent of the fixed fees.
+Each selected section requires only a local start date. Enter all known terms for that date. Blank values remain unknown, including VAT, fuse rating, demand charges and the billing mode. Enter `0` for an agreed zero amount. Amounts use the units shown on each field, with a decimal point or comma. For each fixed fee use either 0–100% or an agreed monthly amount. A measured energy share is independent of the fixed fees.
 
-To register a change, select only the affected sections and give each a new date. The form lists saved dates. The latest start date on or before the day in question applies, including that date. Before the first record the agreement is unknown. A new record stands on its own. Blank fields do not inherit earlier values. Duplicate dates are rejected except when settling a preliminary monthly price with an invoice. Archived calculations can be revised explicitly.
+To register a change, select only the affected sections and give each a new date. The form lists saved dates. The latest start date on or before the day in question applies, including that date. Before the first record the agreement is unknown. A new record stands on its own. Blank fields do not inherit earlier values. Duplicate dates are rejected except when adding previously empty monthly inputs. Archived calculations can be revised explicitly.
 
 The final step saves all sections and source changes together in Home Assistant's config entry. Cancelling beforehand leaves the previous configuration intact. Include the Home Assistant configuration in backups. Removing the integration entry also removes its contract history.
 
 ## Monthly CSV archive
 
-B5 adds opt-in monthly CSV archiving. Keep the existing writer on b4. Before switching on an approved b5 HACS build, follow the [Swedish HA OS migration and rollback guide](docs/ARCHIVE.md). Stop all legacy writers before running `energy_insights.migrate_archive`. It validates the 19-column live file, keeps the original and places SHA-256 backups under `/config/energy_insights/backups/`. Verify the copy before running `energy_insights.enable_archive`. The `disable_archive` action preserves all files.
+Monthly CSV archiving is opt-in. Before switching from the legacy writer, follow the [Swedish HA OS migration and rollback guide](docs/ARCHIVE.md). Stop all legacy writers before running `energy_insights.migrate_archive`. It validates the 19-column live file, keeps the original and places SHA-256 backups under `/config/energy_insights/backups/`. Verify the copy before running `energy_insights.enable_archive`. The `disable_archive` action preserves all files.
 
 The backend appends missing closed months using Recorder. Inspect `archive` on `sensor.energy_insights_statistik` for progress, data sources and discrepancies. Historical rows and CE revisions are preserved. No dashboard changes are required.
 

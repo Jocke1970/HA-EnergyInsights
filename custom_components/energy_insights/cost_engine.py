@@ -1,17 +1,25 @@
 """Pure household electricity costs. Ledger amounts are unrounded, excluding VAT."""
 
-from calendar import monthrange
+from calendar import isleap, monthrange
 from datetime import date, datetime, timedelta
 from decimal import ROUND_HALF_UP, Decimal
 
-from .contracts import BillingMode, PriceModel, VatBasis, active_on
+from .contracts import BillingMode, PriceModel, VariableMode, VatBasis, active_on
 from .cost_intervals import Interval, match_spot, ordered
 from .energy_tax import tax_rate
+from .tariffs import (
+    area_sources,
+    grid_facts,
+    in_season,
+    monthly_value,
+    price_integral,
+    settle,
+)
 
 D = Decimal
 VAT = D("0.25")
 GROSS = 1 + VAT
-VARIABLE = ("supply", "markup", "transfer", "tax")
+VARIABLE = ("supply", "markup", "variable_cost", "transfer", "tax")
 FIXED = ("retail_fixed", "grid_fixed", "demand")
 
 
@@ -46,10 +54,19 @@ def bounds(day, tz):
     )
 
 
-def _fixed(contract, billing, key):
+def _fixed(contract, billing, key, day):
     if not billing or not billing.mode:
         return None
     base = net(contract.monthly_fee_sek, contract.vat_basis) if contract else None
+    if contract and contract.annual_fee_sek is not None:
+        annual = net(contract.annual_fee_sek, contract.vat_basis)
+        base = (
+            None
+            if annual is None
+            else annual
+            * monthrange(day.year, day.month)[1]
+            / (366 if isleap(day.year) else 365)
+        )
     if billing.mode == BillingMode.DIRECT:
         return base
     allocation = getattr(billing, key)
@@ -63,21 +80,41 @@ def _fixed(contract, billing, key):
     return base * allocation.percent / 100
 
 
-def _demand(grid, billing):
+def _demand(grid, billing, history, day):
     """Only explicit agreements are supported. A branch cannot establish site peaks."""
     if billing and billing.mode == BillingMode.SUBMETER:
         if billing.demand_fixed.percent == 0:
             return D(0)
         if billing.demand_fixed.monthly_sek is not None:
             return billing.demand_fixed.monthly_sek / GROSS
-    return D(0) if grid and grid.demand_charge_applies is False else None
+        if (
+            grid
+            and grid.demand_charge_applies
+            and billing.demand_fixed.percent is not None
+        ):
+            site, _, _ = monthly_value(
+                history, day, grid.effective_from, "site_demand_gross_sek"
+            )
+            if site is not None:
+                return site / GROSS * billing.demand_fixed.percent / 100
+    if grid and (
+        grid.demand_charge_applies is False
+        or (
+            grid.demand_charge_applies
+            and billing
+            and billing.mode == BillingMode.DIRECT
+            and (not in_season(grid, day) or grid.demand_sek_kw == 0)
+        )
+    ):
+        return D(0)
+    return None
 
 
-def fixed_fees(retail, grid, billing):
+def fixed_fees(retail, grid, billing, history, day):
     return {
-        "retail_fixed": _fixed(retail, billing, "retail_fixed"),
-        "grid_fixed": _fixed(grid, billing, "grid_fixed"),
-        "demand": _demand(grid, billing),
+        "retail_fixed": _fixed(retail, billing, "retail_fixed", day),
+        "grid_fixed": _fixed(grid, billing, "grid_fixed", day),
+        "demand": _demand(grid, billing, history, day),
     }
 
 
@@ -91,7 +128,9 @@ def month_fees(history, day):
             *(
                 active_on(rows, current)
                 for rows in (history.retail, history.grid, history.billing)
-            )
+            ),
+            history,
+            current,
         )
         amount = total(fees.values())
         if amount is None:
@@ -116,15 +155,34 @@ def _energy_share(billing, missing):
     return billing.measured_energy_share_percent / 100
 
 
-def _monthly_rate(history, day, retail, versions):
-    row = active_on(history.monthly, day)
-    if row and row.effective_from >= max(day.replace(day=1), retail.effective_from):
-        versions["monthly"] = row.effective_from.isoformat()
-        if row.invoiced_sek_kwh is not None:
-            return row.invoiced_sek_kwh, "invoiced"
-        if row.preliminary_sek_kwh is not None:
-            return row.preliminary_sek_kwh, "preliminary"
-    return None, None
+def _variable(history, day, retail, versions, estimates, missing):
+    if not retail:
+        return None, None
+    mode = retail.variable_mode
+    value, status, stamp = monthly_value(
+        history,
+        day,
+        retail.effective_from,
+        "variable_sek_kwh",
+        carry=mode == VariableMode.LATEST,
+    )
+    if status:
+        versions["variable_cost"] = stamp
+        if status.startswith("carried"):
+            estimates.add("variable_carried")
+        if status.endswith("preliminary"):
+            estimates.add("preliminary_variable")
+    elif mode in (None, VariableMode.DATED) and retail.variable_sek_kwh is not None:
+        value, status = retail.variable_sek_kwh, "dated"
+        versions["variable_cost"] = retail.effective_from.isoformat()
+    elif mode is None and retail.price_model != PriceModel.MONTHLY_AVERAGE_SPOT:
+        # b5 contracts bundle this component into their existing rates.
+        return D(0), None
+    else:
+        missing.add("retail.variable_sek_kwh")
+    if value and not retail.vat_basis:
+        missing.add("retail.vat_basis")
+    return net(value, retail.vat_basis), status
 
 
 def _spot_cost(source, energy, prices, covered, measured, saved, reuse):
@@ -145,8 +203,10 @@ def _spot_cost(source, energy, prices, covered, measured, saved, reuse):
     return cost, matched, estimated, spot
 
 
-def calculate_day(history, day: date, tz, energy, prices, *, until=None, saved=None):
-    """Calculate one local day through an exclusive UTC cutoff. No carry-forward."""
+def calculate_day(
+    history, day: date, tz, energy, prices, *, until=None, saved=None, cached_areas=None
+):
+    """Calculate one local day through an exclusive UTC cutoff. Use only explicit pricing policies."""
     start, stop = bounds(day, tz)
     end = min(stop, until) if until is not None else stop
     if end <= start:
@@ -189,7 +249,7 @@ def calculate_day(history, day: date, tz, energy, prices, *, until=None, saved=N
     )
     share = _energy_share(billing, missing)
     billed = product(measured, share)
-    monthly = fixed_fees(retail, grid, billing)
+    monthly = fixed_fees(retail, grid, billing, history, day)
     count = monthrange(day.year, day.month)[1]
     amounts = {}
     for key, amount in monthly.items():
@@ -213,12 +273,13 @@ def calculate_day(history, day: date, tz, energy, prices, *, until=None, saved=N
         if (
             contract
             and contract.monthly_fee_sek is None
+            and contract.annual_fee_sek is None
             and monthly[key + "_fixed"] is None
         ):
             missing.add(key + ".monthly_fee_sek")
         if (
             contract
-            and contract.monthly_fee_sek
+            and (contract.monthly_fee_sek or contract.annual_fee_sek)
             and contract.vat_basis is None
             and monthly[key + "_fixed"] is None
         ):
@@ -231,7 +292,86 @@ def calculate_day(history, day: date, tz, energy, prices, *, until=None, saved=N
             allocation = getattr(billing, key + "_fixed")
             if allocation.percent is None:
                 missing.add("billing." + key + "_fixed")
-    amounts["transfer"] = product(billed, rate(grid, "transfer_sek_kwh", "grid"))
+    base = rate(grid, "transfer_sek_kwh", "grid")
+    amounts["transfer"] = product(billed, base)
+    extra = {}
+    demand = bool(
+        grid
+        and grid.demand_charge_applies
+        and billing
+        and billing.mode == BillingMode.DIRECT
+        and monthly["demand"] is None
+    )
+    if grid and (demand or grid.window_transfer_sek_kwh is not None):
+        # A later invoice may arrive after Recorder has purged fine readings.
+        # Retain exact window/peak facts only for the same meter day and grid terms.
+        prior_facts = (saved or {}).get("grid_facts")
+        interval_issues = set()
+        facts = grid_facts(
+            grid,
+            day,
+            tz,
+            start,
+            end,
+            energy,
+            demand=demand,
+            missing=missing,
+            issues=interval_issues,
+        )
+        if (
+            prior_facts
+            and (reuse or interval_issues)
+            and saved["energy_seconds"] == end - start
+            and saved["seconds"] == end - start
+            and D(saved["measured"]) == measured
+            and saved["versions"].get("grid") == versions["grid"]
+            and not {"transfer_interval", "demand_interval"}.intersection(
+                saved["issues"]
+            )
+            and (not demand or "peaks" in prior_facts)
+        ):
+            facts = prior_facts
+        else:
+            quality.update(interval_issues)
+        if facts is not None:
+            extra["grid_facts"] = facts
+            if grid.window_transfer_sek_kwh is not None and measured is not None:
+                inside = D(facts["inside"])
+                window = rate(grid, "window_transfer_sek_kwh", "grid")
+                amounts["transfer"] = product(
+                    total([product(inside, window), product(measured - inside, base)]),
+                    share,
+                )
+            if "transfer_interval" in quality:
+                amounts["transfer"] = None
+            if demand:
+                charge = rate(grid, "demand_sek_kw", "grid")
+                if charge is not None and "peaks" in facts:
+                    missing.discard("demand")
+                    extra["peak_terms"] = {
+                        "count": grid.peak_count,
+                        "net_rate": str(charge),
+                    }
+    if (
+        grid
+        and grid.demand_charge_applies
+        and billing
+        and billing.mode == BillingMode.SUBMETER
+        and billing.demand_fixed.percent
+    ):
+        _, _, stamp = monthly_value(
+            history, day, grid.effective_from, "site_demand_gross_sek"
+        )
+        if stamp:
+            versions["site_demand"] = stamp
+        else:
+            missing.add("monthly.site_demand_gross_sek")
+    variable, variable_status = _variable(
+        history, day, retail, versions, estimates, missing
+    )
+    amounts["variable_cost"] = product(billed, variable)
+    if variable_status:
+        extra["variable_cost_source"] = variable_status
     amounts["markup"] = product(billed, rate(retail, "markup_sek_kwh", "retail"))
     tax_value = tax_rate(day, tax)
     if tax_value is None:
@@ -245,19 +385,54 @@ def calculate_day(history, day: date, tz, energy, prices, *, until=None, saved=N
     supply = None
     spot = None
     rate_status = None
+    for source in area_sources(history, day):
+        integral = (cached_areas or {}).get(source) or price_integral(
+            prices.get(source, ()), start, end
+        )
+        prior = (saved or {}).get("areas", {}).get(source)
+        if (
+            prior
+            and prior["seconds"] == end - start
+            and integral["seconds"] < end - start
+        ):
+            integral = prior
+        extra.setdefault("areas", {})[source] = integral
     if not retail or retail.price_model is None:
         missing.add("retail.price_model")
     elif retail.price_model == PriceModel.FIXED:
         supply = product(billed, rate(retail, "fixed_price_sek_kwh", "retail"))
-    elif retail.price_model == PriceModel.MONTHLY_VARIABLE:
-        value, rate_status = _monthly_rate(history, day, retail, versions)
-        if rate_status == "preliminary":
-            estimates.add("preliminary_monthly_price")
-        if value is None:
+    elif retail.price_model in (
+        PriceModel.MONTHLY_VARIABLE,
+        PriceModel.MONTHLY_AVERAGE_SPOT,
+    ):
+        value, rate_status, stamp = monthly_value(
+            history, day, retail.effective_from, "sek_kwh"
+        )
+        if stamp:
+            versions["monthly"] = stamp
+            if rate_status == "preliminary":
+                estimates.add("preliminary_monthly_price")
+            if value and retail.vat_basis is None:
+                missing.add("retail.vat_basis")
+            supply = product(billed, net(value, retail.vat_basis))
+        elif retail.price_model == PriceModel.MONTHLY_VARIABLE:
             missing.add("monthly.rate")
-        elif value and retail.vat_basis is None:
-            missing.add("retail.vat_basis")
-        supply = product(billed, net(value, retail.vat_basis))
+        elif not retail.price_entity:
+            missing.add("retail.price_entity")
+        else:
+            if retail.vat_basis is None:
+                missing.add("retail.vat_basis")
+            else:
+                extra["average_divisor"] = str(
+                    GROSS if retail.vat_basis == VatBasis.INCLUDED else 1
+                )
+            versions["spot_source"] = retail.price_entity
+            extra["average_source"] = retail.price_entity
+            extra["average_origin"] = extra["areas"][retail.price_entity].get(
+                "origin", "recorder"
+            )
+            estimates.add("monthly_average_spot")
+            rate_status = "automatic"
     else:
         if not retail.price_entity:
             missing.add("retail.price_entity")
@@ -273,13 +448,14 @@ def calculate_day(history, day: date, tz, energy, prices, *, until=None, saved=N
         if estimated:
             estimates.add("spot_interval")
     amounts["supply"] = supply
-    if supply is None and "price_gap" not in quality:
+    if supply is None and "price_gap" not in quality and "average_source" not in extra:
         matched = 0
     # Keep partial inputs and independently known fees. Never label partial use a total.
     if covered != end - start:
         for key in VARIABLE:
             amounts[key] = None
     return {
+        **extra,
         "spot": spot,
         "day": day.isoformat(),
         "seconds": end - start,
@@ -326,7 +502,7 @@ def _display_amounts(parts, billed, factor, total_sek):
     variable = total(parts[k] for k in VARIABLE)
     return {
         "items": {k: _amount(rounded.get(k)) for k in parts},
-        "retail": subtotal(("supply", "markup", "retail_fixed")),
+        "retail": subtotal(("supply", "markup", "variable_cost", "retail_fixed")),
         "grid": subtotal(grid),
         "grid_with_tax": subtotal((*grid, "tax")),
         "fixed": subtotal(FIXED),
@@ -345,7 +521,14 @@ def summarize(days, *, full_month_fixed=None, forecast_days=None):
     """Aggregate before rounding. Components are net unless explicitly labelled gross."""
     if not days or len({d["day"] for d in days}) != len(days):
         raise ValueError("Expected unique ledger dates")
-    parts = {key: total(_read(d["net"][key]) for d in days) for key in VARIABLE + FIXED}
+    days, means, peaks = settle(days)
+
+    def component(row, key):
+        if key == "variable_cost" and key not in row["net"]:
+            return D(0)  # b5 ledger
+        return _read(row["net"][key])
+
+    parts = {key: total(component(d, key) for d in days) for key in VARIABLE + FIXED}
     measured = (
         sum((D(d["measured"]) for d in days if d["measured"] is not None), D(0))
         if any(d["measured"] is not None for d in days)
@@ -377,7 +560,7 @@ def summarize(days, *, full_month_fixed=None, forecast_days=None):
         and full_month_fixed is not None
         and gross is not None
     ):
-        accrued = sum(D(d["net"][k]) for d in completed for k in VARIABLE)
+        accrued = sum(component(d, k) for d in completed for k in VARIABLE)
         forecast = full_month_fixed + GROSS * accrued * forecast_days / len(completed)
     inclusive = _display_amounts(parts, billed, GROSS, gross)
     exclusive = _display_amounts(parts, billed, D(1), net_total)
@@ -414,6 +597,16 @@ def summarize(days, *, full_month_fixed=None, forecast_days=None):
         "missing": missing,
         "issues": issues,
         "estimates": estimates,
+        "area_price_sources": sorted(
+            {r["average_origin"] for r in days if r.get("average_origin")}
+        ),
+        "monthly_average_net_sek_kwh": {
+            k: _amount(v, "0.000001") for k, v in means.items()
+        },
+        "demand_kw": {k: _amount(v, "0.000001") for k, v in peaks.items()},
+        "variable_cost_sources": sorted(
+            {r["variable_cost_source"] for r in days if r.get("variable_cost_source")}
+        ),
         "monthly_rate_status": sorted(
             {d["monthly_rate_status"] for d in days if d["monthly_rate_status"]}
         ),

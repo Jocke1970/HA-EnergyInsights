@@ -16,6 +16,13 @@ class PriceModel(StrEnum):
     SPOT = "spot"
     FIXED = "fixed"
     MONTHLY_VARIABLE = "monthly_variable"
+    MONTHLY_AVERAGE_SPOT = "monthly_average_spot"
+
+
+class VariableMode(StrEnum):
+    DATED = "dated"
+    MONTHLY = "monthly"
+    LATEST = "latest"
 
 
 class VatBasis(StrEnum):
@@ -63,11 +70,23 @@ class RetailContract:
     markup_sek_kwh: Decimal | None = None
     monthly_fee_sek: Decimal | None = None
     price_entity: str | None = None
+    annual_fee_sek: Decimal | None = None
+    variable_mode: VariableMode | None = None
+    variable_sek_kwh: Decimal | None = None
 
     def __post_init__(self):
+        _number(self.variable_sek_kwh, "variable_sek_kwh", signed=True)
+        if self.variable_sek_kwh is not None and self.variable_mode in (
+            VariableMode.MONTHLY,
+            VariableMode.LATEST,
+        ):
+            raise ValueError("Enter monthly costs in the monthly schedule")
         _number(self.fixed_price_sek_kwh, "fixed_price_sek_kwh")
         _number(self.markup_sek_kwh, "markup_sek_kwh", signed=True)
         _number(self.monthly_fee_sek, "monthly_fee_sek")
+        _number(self.annual_fee_sek, "annual_fee_sek")
+        if self.annual_fee_sek is not None and self.monthly_fee_sek is not None:
+            raise ValueError("Choose monthly or annual fee")
         if (
             self.fixed_price_sek_kwh is not None
             and self.price_model != PriceModel.FIXED
@@ -84,10 +103,50 @@ class GridContract:
     transfer_sek_kwh: Decimal | None = None
     monthly_fee_sek: Decimal | None = None
     demand_charge_applies: bool | None = None
+    annual_fee_sek: Decimal | None = None
+    window_transfer_sek_kwh: Decimal | None = None
+    window_start: int | None = None
+    window_end: int | None = None
+    weekdays_only: bool | None = None
+    active_months: str | None = None
+    excluded_dates: str | None = None
+    demand_sek_kw: Decimal | None = None
+    peak_count: int | None = None
+    interval_minutes: int | None = None
+    one_peak_per_day: bool | None = None
 
     def __post_init__(self):
         _number(self.transfer_sek_kwh, "transfer_sek_kwh")
         _number(self.monthly_fee_sek, "monthly_fee_sek")
+        _number(self.annual_fee_sek, "annual_fee_sek")
+        if self.annual_fee_sek is not None and self.monthly_fee_sek is not None:
+            raise ValueError("Choose monthly or annual fee")
+        _number(self.window_transfer_sek_kwh, "window_transfer_sek_kwh")
+        _number(self.demand_sek_kw, "demand_sek_kw")
+        for value, allowed in (
+            (self.window_start, range(24)),
+            (self.window_end, range(1, 25)),
+            (self.interval_minutes, (15, 30, 60)),
+            (self.peak_count, range(1, 32)),
+        ):
+            if value is not None and (type(value) is not int or value not in allowed):
+                raise ValueError("Invalid tariff interval")
+        if self.window_start is not None and self.window_start == self.window_end:
+            raise ValueError("Empty window")
+        if self.active_months is not None and (
+            not isinstance(self.active_months, str)
+            or any(
+                not m.strip().isdecimal() or not 1 <= int(m) <= 12
+                for m in self.active_months.split(",")
+            )
+        ):
+            raise ValueError("Invalid season")
+        if self.excluded_dates is not None:
+            if not isinstance(self.excluded_dates, str):
+                raise ValueError("Invalid exclusion list")
+            for item in self.excluded_dates.split(","):
+                if date.fromisoformat(item.strip()).isoformat() != item.strip():
+                    raise ValueError("Invalid exclusion date")
         if self.fuse_ampere is not None and (
             type(self.fuse_ampere) is not int or self.fuse_ampere <= 0
         ):
@@ -129,15 +188,27 @@ class TaxTerms:
 
 @dataclass(frozen=True)
 class MonthlyRate:
-    """Supplier rate for this month and retail version, before separate markup."""
+    """Independent monthly retail components and an optional gross site charge."""
 
     effective_from: date
     preliminary_sek_kwh: Decimal | None = None
     invoiced_sek_kwh: Decimal | None = None
+    preliminary_variable_sek_kwh: Decimal | None = None
+    invoiced_variable_sek_kwh: Decimal | None = None
+    site_demand_gross_sek: Decimal | None = None
 
     def __post_init__(self):
         _number(self.preliminary_sek_kwh, "preliminary_sek_kwh", signed=True)
         _number(self.invoiced_sek_kwh, "invoiced_sek_kwh", signed=True)
+        _number(
+            self.preliminary_variable_sek_kwh,
+            "preliminary_variable_sek_kwh",
+            signed=True,
+        )
+        _number(
+            self.invoiced_variable_sek_kwh, "invoiced_variable_sek_kwh", signed=True
+        )
+        _number(self.site_demand_gross_sek, "site_demand_gross_sek")
 
 
 def active_on(history, day: date):
@@ -185,11 +256,22 @@ class ContractHistory:
             for old in self.monthly:
                 if old.effective_from != record.effective_from:
                     continue
-                if old.invoiced_sek_kwh is not None or record.invoiced_sek_kwh is None:
+                additions = {
+                    f.name: getattr(record, f.name)
+                    for f in fields(record)
+                    if f.name != "effective_from"
+                    and getattr(record, f.name) is not None
+                }
+                if not additions or any(getattr(old, k) is not None for k in additions):
                     raise DuplicateEffectiveDate("Rate already exists")
-                if record.preliminary_sek_kwh is not None:
-                    raise ValueError("Cannot change a stored preliminary price")
-                final = replace(old, invoiced_sek_kwh=record.invoiced_sek_kwh)
+                for key in ("preliminary_sek_kwh", "preliminary_variable_sek_kwh"):
+                    if (
+                        key in additions
+                        and getattr(old, key.replace("preliminary", "invoiced"))
+                        is not None
+                    ):
+                        raise ValueError("Already invoiced")
+                final = replace(old, **additions)
                 return replace(
                     self,
                     monthly=tuple(final if row == old else row for row in self.monthly),
@@ -294,6 +376,7 @@ def _parse_record(name: str, data: dict[str, Any]):
             raise ValueError("Expected text")
     for key, enum in (
         ("price_model", PriceModel),
+        ("variable_mode", VariableMode),
         ("vat_basis", VatBasis),
         ("mode", BillingMode),
         ("tax_mode", TaxMode),
@@ -302,6 +385,13 @@ def _parse_record(name: str, data: dict[str, Any]):
             values[key] = enum(values[key])
     for key in (
         "fixed_price_sek_kwh",
+        "variable_sek_kwh",
+        "annual_fee_sek",
+        "window_transfer_sek_kwh",
+        "demand_sek_kw",
+        "preliminary_variable_sek_kwh",
+        "invoiced_variable_sek_kwh",
+        "site_demand_gross_sek",
         "markup_sek_kwh",
         "monthly_fee_sek",
         "transfer_sek_kwh",
@@ -315,9 +405,9 @@ def _parse_record(name: str, data: dict[str, Any]):
     if name == "billing":
         for key in ALLOCATIONS:
             values[key] = _allocation(values.get(key, {}))
-    flag = values.get("demand_charge_applies")
-    if flag is not None and type(flag) is not bool:
-        raise ValueError("Expected a boolean")
+    for key in ("demand_charge_applies", "weekdays_only", "one_peak_per_day"):
+        if values.get(key) is not None and type(values[key]) is not bool:
+            raise ValueError("Expected a boolean")
     return model(**values)
 
 
@@ -329,15 +419,22 @@ def record_from_form(name: str, data: dict[str, str | None]):
         key: value.strip() for key, value in data.items() if value and value.strip()
     }
     if name == "grid":
-        if "fuse_ampere" in values:
-            if not values["fuse_ampere"].isdecimal():
-                raise ValueError("Invalid fuse rating")
-            values["fuse_ampere"] = int(values["fuse_ampere"])
-        if "demand_charge_applies" in values:
-            flag = values["demand_charge_applies"]
-            if flag not in ("yes", "no"):
-                raise ValueError("Invalid demand tariff")
-            values["demand_charge_applies"] = flag == "yes"
+        for key in (
+            "fuse_ampere",
+            "window_start",
+            "window_end",
+            "peak_count",
+            "interval_minutes",
+        ):
+            if key in values:
+                if not values[key].isdecimal():
+                    raise ValueError("Expected integer")
+                values[key] = int(values[key])
+        for key in ("demand_charge_applies", "weekdays_only", "one_peak_per_day"):
+            if key in values:
+                if values[key] not in ("yes", "no"):
+                    raise ValueError("Expected yes/no")
+                values[key] = values[key] == "yes"
     elif name == "billing":
         for key in ALLOCATIONS:
             values[key] = {

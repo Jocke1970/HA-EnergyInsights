@@ -1,6 +1,15 @@
 # Development handoff — 2026-12-12
 
-The current HACS prerelease is [v2026.12.0b5](https://github.com/Jocke1970/HA-EnergyInsights/releases/tag/v2026.12.0b5) at `077c33d`. The maintainer approved installation, CSV migration and archive persistence on the Raspberry Pi. **Keep the legacy files and original CSV. Leave the legacy automation off. Do not start b6.**
+The current HACS prerelease is [v2026.12.0b5](https://github.com/Jocke1970/HA-EnergyInsights/releases/tag/v2026.12.0b5) at `077c33d`. The maintainer approved installation, CSV migration and archive persistence on the Raspberry Pi. **Keep the legacy files and original CSV. Leave the legacy automation off.**
+
+## b6 development
+
+The maintainer approved b6 development after the b5 installation, migration and restart checks. `2026.12.0b6` is for dev validation only. No release or promotion is authorized. The existing opt-in switch, legacy fallback, archive activation, CSV schema and b4 layout remain in place.
+
+- See [Cost engine](COST_ENGINE.md) for the new monthly area model, variable fee policies, optional invoices, annual fees and grid rules. The backend retains daily price integrals and candidate peaks. Month and year summaries resolve the active revision without rewriting days when today's average changes.
+- In a future approved HACS build, compare an elapsed monthly area rate to the actual sensor's currency, units, VAT and interval history. Check a gap, a negative price and a change of terms. Verify the dates and reasons for any carried estimate. Check that submitting monthly amounts preserves the prior calculation and that a restart retains the new inputs.
+- Test direct demand only on the correct meter. Verify local time windows, excluded dates, distinct peak days and the provider's handling of changes during a month. For submeter tests use synthetic or private external billing inputs. Never commit household bills.
+- No live b6 installation, real bill reconciliation or Pi load measurement has been performed. The [first live monthly close](#first-live-monthly-close) remains outstanding regardless of b6 test results.
 
 ## b5 runtime verification
 
@@ -99,9 +108,9 @@ node --check custom_components/energy_insights/frontend/energy-insights-card.js
 node --test tests/test_card.mjs
 ```
 
-Local checks passed for 47 standalone Python tests, 42 HA tests and 14 card tests (66 existing and 37 new), plus compilation, JSON, JavaScript syntax and version synchronization. HA tests use real config entry storage in a temporary directory, with platform setup and scheduled reload mocked. Recorder statistics, prices and meter readings are synthetic. Reload tests use fresh Store instances. Card tests use simulated entity states and events.
+Local checks passed for 63 standalone Python tests, 50 HA tests and 15 card tests (103 existing and 25 new), plus compilation, JSON, JavaScript syntax and version synchronization. HA tests use real config entry storage in a temporary directory, with platform setup and scheduled reload mocked. Recorder statistics, prices and meter readings are synthetic. Reload tests use fresh Store instances. Card tests use simulated entity states and events.
 
-The separate browser job runs `python tests/browser/check_layout.py <screenshot-directory>` with Playwright and local Chrome or Chromium. It exercises 300, 360, 400, 450, 480, 500, 520, 600 and 880 px in light and dark themes for all four modes. It checks sizing, four visible months from 480 px, 18-month scrolling, independent offsets after a sensor refresh, keyboard interaction and open sections. The CI artifact `card-screenshots` contains 500 px examples from synthetic states and mock icons. This dependency is for tests only.
+The separate browser job runs `python tests/browser/check_layout.py <screenshot-directory>` with Playwright and local Chrome or Chromium. It exercises 300, 360, 400, 450, 480, 500, 520, 600 and 880 px in light and dark themes for all four modes. It retains 72 combinations and adds 36 b6 combinations covering both languages, themes and all nine widths. It checks sizing, four visible months from 480 px, 18-month scrolling, independent offsets after a sensor refresh, keyboard interaction and open sections. The CI artifact `card-screenshots` contains 500 px examples from synthetic states and mock icons. This dependency is for tests only.
 
 The b3 benchmark with a synthetic ten-year UTC archive (3,652 daily records) produced 120 months. The isolated aggregation took 18.1 ms median over 11 uncached runs on the cloud executor with Python 3.13, excluding disk reads, Recorder and interval matching. After a temporary Store reload the automated test reused the same result for 20 reads without statistics queries or writes. Headless Chromium smoke checks covered 300–880 px containers, light and dark styling and simulated HA states. The mock used placeholder icons.
 
@@ -110,6 +119,6 @@ The b3 benchmark with a synthetic ten-year UTC archive (3,652 daily records) pro
 - Review the existing CI warning about older action versions targeting Node 20. The workflow runner currently uses Node 24 for them.
 
 - Use approved HACS prereleases for future regression checks. Verify loader caching, both languages, mobile and desktop themes, VAT switching, month and year selection, current-month forecasts, quarter-hour price records and standalone history. Test both migrated and old IDs. Canonical IDs are `sensor.energy_insights_statistik` and `select.energy_insights_period`.
-- On the Pi compare the same local period, meter, cutoffs, missing buckets and live overrides for both energy readings. Measure duration, Recorder queries and writes for month and year refreshes. Verify contract configuration and archived CE amounts after an actual restart and month rollover. Reconcile fees, VAT and allocations with real invoices. Keep peak-based tariffs for b6. Verify tax rates before extending automatic coverage beyond 2027.
+- On the Pi compare the same local period, meter, cutoffs, missing buckets and live overrides for both energy readings. Measure duration, Recorder queries and writes for month and year refreshes. Verify contract configuration and archived CE amounts after an actual restart and month rollover. Reconcile fees, VAT and allocations with real invoices. Verify b6 peak-based tariffs against documented contract terms. Verify tax rates before extending automatic coverage beyond 2027.
 - The tenant meter includes a pool without separate measurement. Do not infer a pool deduction or property-wide demand charge. Providers, tariffs, fuse and allocations remain unknown until confirmed.
 - Keep the live archive authoritative. Follow the [first live monthly close](#first-live-monthly-close) checks. See [ROADMAP.md](ROADMAP.md) for later milestones.

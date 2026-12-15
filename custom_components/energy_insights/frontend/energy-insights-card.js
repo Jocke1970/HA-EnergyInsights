@@ -1,4 +1,4 @@
-const ENERGY_INSIGHTS_CARD_VERSION = "2026.12.0b5";
+const ENERGY_INSIGHTS_CARD_VERSION = "2026.12.0b6";
 
 // A dashboard may still use the old IDs after a registry migration, or vice versa.
 const ENERGY_INSIGHTS_ALIASES = {
@@ -24,6 +24,28 @@ const EI_LABELS = {
   submeter: ["Undermätning", "Submeter"],
   spot: ["Spotpris", "Spot"],
   fixed: ["Fast pris", "Fixed price"],
+  monthly_average_spot: ["Automatiskt månadsmedelspotpris", "Automatic monthly average spot price"],
+  recorder: ["Recorder", "Recorder"],
+  nordpool: ["Nord Pool", "Nord Pool"],
+  automatic: ["Tidsvägt områdespris", "Time-weighted area price"],
+  variable_cost: ["Rörlig elhandelskostnad", "Variable retail fee"],
+  dated: ["Daterat belopp", "Dated rate"],
+  carried_preliminary: ["Tidigare preliminärt belopp", "Previous preliminary rate"],
+  carried_invoiced: ["Tidigare fakturerat belopp", "Previous invoiced rate"],
+  variable_carried: ["Senast kända rörliga kostnad", "Last known variable fee"],
+  preliminary_variable: ["Preliminär rörlig kostnad", "Preliminary variable fee"],
+  site_demand: ["Fastighetens effektfaktura", "Property demand invoice"],
+  demand_pending: ["Preliminära effekttoppar", "Provisional peaks"],
+  demand_interval: ["Ofullständiga effektintervall", "Incomplete demand intervals"],
+  demand_coverage: ["Otillräckligt toppunderlag", "Insufficient peak data"],
+  transfer_interval: ["Otillräcklig tidsupplösning", "Insufficient transfer resolution"],
+  "grid.window": ["Tidsfönster", "Time window"],
+  "grid.demand_sek_kw": ["Effektpris", "Demand rate"],
+  "grid.peak_count": ["Antal effekttoppar", "Peak count"],
+  "grid.interval_minutes": ["Effektintervall", "Demand interval"],
+  "grid.one_peak_per_day": ["Dygnsregel för effekt", "Daily peak policy"],
+  "retail.variable_sek_kwh": ["Rörlig elhandelskostnad", "Variable retail fee"],
+  "monthly.site_demand_gross_sek": ["Fastighetens effektavgift", "Property demand charge"],
   monthly_variable: ["Rörligt månadspris", "Variable monthly price"],
   preliminary: ["Preliminärt", "Preliminary"],
   invoiced: ["Fakturerat", "Invoiced"],
@@ -409,6 +431,7 @@ class EnergyInsightsCard extends EnergyInsightsElement {
       '<div class="groups"><div class="group"><b>' + this._label("retail") + '</b>' +
         line(t("Energikostnad", "Energy"), items.supply) +
         line(this._label("retail.markup_sek_kwh"), items.markup) +
+        (ce.variable_cost_sources?.length ? line(this._label("variable_cost"), items.variable_cost) : "") +
         line(fixed, items.retail_fixed) +
         line(subtotal, amount.retail, "subtotal") +
       '</div><div class="group"><b>' + this._label("grid") + '</b>' +
@@ -446,7 +469,8 @@ class EnergyInsightsCard extends EnergyInsightsElement {
     for (const [group, label] of groups) {
       const values = codes.filter(code => {
         const prefix = String(code).split(/[._]/)[0];
-        const key = prefix === "monthly" ? "retail" : prefix === "demand" ? "grid" : prefix;
+        const key = code === "monthly.site_demand_gross_sek" || prefix === "demand"
+          ? "grid" : prefix === "monthly" ? "retail" : prefix;
         return group === (groups.has(key) ? key : "other");
       }).map(code => this._label(code));
       if (values.length) result.push([label, [...new Set(values)].join(" · ")]);
@@ -499,6 +523,12 @@ class EnergyInsightsCard extends EnergyInsightsElement {
         this._row(t("Energitäckning", "Energy coverage"), this._unit(ce.energy_coverage_percent, "%")) +
         this._row(t("Kostnadstäckning", "Cost coverage"), this._unit(ce.coverage_percent, "%")) +
         list(this._label("monthly"), ce.monthly_rate_status) +
+        list(t("Områdets prisdata", "Area price data"), ce.area_price_sources) +
+        list(this._label("variable_cost"), ce.variable_cost_sources) +
+        this._qualityList(t("Områdespris exkl. moms", "Area price excl. VAT"),
+          Object.entries(ce.monthly_average_net_sek_kwh || {}).map(([key, rate]) => [key, this._unit(rate, "kr/kWh", 4)])) +
+        this._qualityList(t("Debiteringseffekt", "Billing demand"),
+          Object.entries(ce.demand_kw || {}).map(([key, kw]) => [key, this._unit(kw, "kW", 3)])) +
         this._missing(ce.missing) +
         list(t("Datagap", "Data gaps"), ce.issues) +
         (ce.history_error ? this._row(t("Historik", "History"), this._label("cost_history_unavailable")) : "") +
