@@ -165,13 +165,12 @@ def _contract_schema(name: str, locked_date: str | None = None) -> probatio.Sche
 def _sensor_selector(
     device_class: SensorDeviceClass | None = None,
 ) -> selector.EntitySelector:
-    """Return a single sensor entity selector."""
-    return selector.EntitySelector(
-        selector.EntitySelectorConfig(
-            domain=Platform.SENSOR,
-            device_class=device_class,
-        )
-    )
+    """Let HA list live sensors, with a class filter only when requested."""
+    config = selector.EntitySelectorConfig(domain=Platform.SENSOR)
+    # HA serializes an explicit None as [], which matches no device class.
+    if device_class is not None:
+        config["device_class"] = device_class
+    return selector.EntitySelector(config)
 
 
 def _price_selector(hass) -> selector.EntitySelector:
@@ -439,12 +438,12 @@ class EnergyInsightsConfigFlow(ConfigFlow, domain=DOMAIN):
         locked = None
         if self._editing:
             locked = self._editing.effective_from.isoformat()
-            dates = [f"✎ {locked}"]
+            dates = [locked]
             user_input = merge_fields(self._editing, user_input or {}) | {
                 "effective_from": locked
             }
         return self.async_show_form(
-            step_id=name,
+            step_id=f"edit_{name}" if self._editing else name,
             data_schema=self.add_suggested_values_to_schema(
                 _contract_schema(name, locked), user_input
             ),
@@ -525,3 +524,10 @@ class EnergyInsightsConfigFlow(ConfigFlow, domain=DOMAIN):
     async def async_step_tax(self, user_input=None) -> ConfigFlowResult:
         """Add a dated tax rule."""
         return self._add_record(user_input)
+
+    # Separate translation keys for corrections, with the same validation and review.
+    async_step_edit_retail = async_step_retail
+    async_step_edit_grid = async_step_grid
+    async_step_edit_billing = async_step_billing
+    async_step_edit_monthly = async_step_monthly
+    async_step_edit_tax = async_step_tax

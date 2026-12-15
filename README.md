@@ -2,8 +2,8 @@
 
 Home Assistant integration for advanced electricity usage, cost and historical energy insights.
 
-> **Development version** `2026.12.0b7` (unreleased)<br>
-> **HACS beta** `2026.12.0b6`<br>
+> **Development version** `2026.12.0b8` (unreleased)<br>
+> **HACS beta** `2026.12.0b7`<br>
 > **Latest stable:** **2026.10.0 / v2026.10.0**
 
 ## Goal
@@ -57,13 +57,13 @@ Select **Energy tax** to choose ordinary, reduced or manual rates. For monthly v
 
 ## Contract history
 
-During setup use **Add contract terms**. In b7 use **Reconfigure → Add new contract version** to select electricity supply, grid, billing agreement or any combination. Leave the selection empty to keep the current setup. Existing installations require no migration. Recording terms leaves external totals unchanged and does not enable the cost engine.
+During setup use **Add contract terms**. Use **Reconfigure → Add new contract version** to select electricity supply, grid, billing agreement or any combination. Leave the selection empty to keep the current setup. Existing installations require no migration. Recording terms leaves external totals unchanged and does not enable the cost engine.
 
 Each selected section requires only a local start date. Enter all known terms for that date. Blank values remain unknown, including VAT, fuse rating, demand charges and the billing mode. Enter `0` for an agreed zero amount. Amounts use the units shown on each field, with a decimal point or comma. For each fixed fee use either 0–100% or an agreed monthly amount. A measured energy share is independent of the fixed fees.
 
 To register a change, select only the affected sections and give each a new date. The form lists saved dates. The latest start date on or before the day in question applies, including that date. Before the first record the agreement is unknown. A new record stands on its own. Blank fields do not inherit earlier values. For a saved date use **Reconfigure → Complete or correct an existing contract version**. Select one section and date, edit the prefilled values and review the affected months. Confirmation retains earlier terms and calculations.
 
-For both spot models the optional sensor VAT basis can differ from the VAT basis of manual contract inputs. Existing configurations follow the contract until you choose a separate sensor basis. See [VAT and corrections](docs/COST_ENGINE.md#contract-and-sensor-vat) before changing historical terms.
+For both spot models, select an active spot price sensor without markup or energy tax. The picker includes custom sensors with or without a registry entry. The optional sensor VAT basis can differ from the VAT basis of manual contract inputs. Existing configurations follow the contract until you choose a separate sensor basis. See [VAT and corrections](docs/COST_ENGINE.md#contract-and-sensor-vat) before changing historical terms.
 
 The final step saves all sections and source changes together in Home Assistant's config entry. Cancelling beforehand leaves the previous configuration intact. Include the Home Assistant configuration in backups. Removing the integration entry also removes its contract history.
 

@@ -7,10 +7,17 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import AsyncMock, patch
 
+import probatio
+from homeassistant import data_entry_flow, loader
 from homeassistant.config_entries import ConfigEntries, ConfigEntry
 from homeassistant.const import EVENT_HOMEASSISTANT_FINAL_WRITE
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers import translation
 
+import custom_components
 from custom_components.energy_insights import config_flow as cf
 from custom_components.energy_insights.contracts import ContractHistory
 from custom_components.energy_insights.coordinator import EnergyInsightsCoordinator
@@ -228,6 +235,12 @@ class ConfigFlowTests(unittest.IsolatedAsyncioTestCase):
             root = json.loads(
                 (Path(cf.__file__).parent / "translations" / f"{lang}.json").read_text()
             )
+            for name in cf.SCHEDULES:
+                steps = root["config"]["step"]
+                for key in ("data", "data_description"):
+                    self.assertEqual(
+                        steps[name].get(key), steps[f"edit_{name}"].get(key)
+                    )
             for key, schema in forms.items():
                 with self.subTest(lang=lang, step=key):
                     step = root["config"]["step"][key]
@@ -304,8 +317,6 @@ class ConfigFlowTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(rows[0]["invoiced_variable_sek_kwh"], "0")
 
     async def test_area_sensor_and_tariff_fields_round_trip(self):
-        from homeassistant import data_entry_flow
-
         terms = ContractHistory()
         for name, fields in [
             (
@@ -418,7 +429,7 @@ class ConfigFlowTests(unittest.IsolatedAsyncioTestCase):
                 ["2027-03-01", "2026-12-01"],
             )
         form = await flow.async_step_select_version(version["data_schema"](DATE))
-        self.assertEqual(form["step_id"], name)
+        self.assertEqual(form["step_id"], f"edit_{name}")
         self.assertIn("2026-12-01", form["description_placeholders"]["dates"])
         self.assertFalse(form["last_step"])
         return flow, form
@@ -431,6 +442,233 @@ class ConfigFlowTests(unittest.IsolatedAsyncioTestCase):
             if key.description and "suggested_value" in key.description
         }
 
+    @staticmethod
+    def serialized(form):
+        """Inspect the selector payload sent to the HA frontend."""
+        schema = form["data_schema"]
+        fields = probatio.to_field_list(schema, custom_serializer=cv.custom_serializer)
+        data_entry_flow.add_visible_conditions_to_serialized_schema(schema, fields)
+        return {field["name"]: field for field in fields}
+
+    def check_price_picker(self, form):
+        fields = self.serialized(form)
+        config = fields["price_entity"]["selector"]["entity"]
+        # An empty device_class array filters out every candidate in HA's picker.
+        self.assertEqual(config["domain"], ["sensor"])
+        self.assertLessEqual(set(config), {"domain", "multiple", "reorder"})
+        for key in ("price_entity", "price_vat_basis"):
+            self.assertEqual(
+                fields[key]["visible"],
+                {
+                    "field": "price_model",
+                    "operator": "in",
+                    "value": ["spot", "monthly_average_spot"],
+                },
+            )
+
+    async def test_state_only_spot_sensor_on_new_contract(self):
+        dr.async_setup(self.hass)
+        await dr.async_load(self.hass, load_empty=True)
+        await er.async_load(self.hass, load_empty=True)
+        price = "sensor.nordpool_area"
+        self.hass.states.async_set(
+            price,
+            "1.25",
+            {
+                "device_class": "monetary",
+                "state_class": "total",
+                "unit_of_measurement": "SEK/kWh",
+                "raw_today": [{"value": 1.25}] * 96,
+                "raw_tomorrow": [],
+            },
+        )
+        self.assertIsNone(er.async_get(self.hass).async_get(price))
+        flow = self.flow()
+        setup = await flow.async_step_user()
+        form = await flow.async_step_user(
+            setup["data_schema"](dict(SOURCES, add_contracts=["retail"]))
+        )
+        self.assertEqual(form["step_id"], "retail")
+        self.check_price_picker(form)
+        schema, values = data_entry_flow._strip_hidden_fields(
+            form["data_schema"],
+            dict(
+                DATE,
+                price_model="spot",
+                price_entity=price,
+                price_vat_basis="included",
+                vat_basis="excluded",
+            ),
+        )
+        result = await flow.async_step_retail(schema(values))
+        row = result["data"]["contract_history"]["retail"][0]
+        self.assertEqual(row["price_entity"], price)
+        self.assertEqual(row["price_vat_basis"], "included")
+        self.assertEqual(row["vat_basis"], "excluded")
+
+    async def test_add_retail_version_to_existing_entry_with_spot_sensor(self):
+        entry = await self.correction_entry()
+        original = entry.data["contract_history"]["retail"]
+        price = "sensor.custom_spot"
+        self.hass.states.async_set(price, "0.70")
+        flow = self.flow(entry)
+        setup = await flow.async_step_reconfigure()
+        form = await flow.async_step_reconfigure(
+            setup["data_schema"](
+                dict(SOURCES, cost_engine=True, add_contracts=["retail"])
+            )
+        )
+        self.assertEqual(form["step_id"], "retail")
+        self.check_price_picker(form)
+        await flow.async_step_retail(
+            form["data_schema"](
+                {
+                    "effective_from": "2027-04-01",
+                    "price_model": "spot",
+                    "price_entity": price,
+                    "price_vat_basis": "excluded",
+                    "vat_basis": "included",
+                }
+            )
+        )
+        rows = entry.data["contract_history"]["retail"]
+        self.assertEqual(
+            [r["effective_from"] for r in rows[:-1]],
+            [r["effective_from"] for r in original],
+        )
+        self.assertEqual(rows[-1]["price_entity"], price)
+        self.assertEqual(rows[-1]["price_vat_basis"], "excluded")
+        self.assertEqual(rows[-1]["vat_basis"], "included")
+        self.assertNotIn("contract_corrections", entry.data)
+
+    async def test_registered_price_on_correction_and_prefill_after_state_loss(self):
+        dr.async_setup(self.hass)
+        await dr.async_load(self.hass, load_empty=True)
+        await er.async_load(self.hass, load_empty=True)
+        price = (
+            er.async_get(self.hass)
+            .async_get_or_create(
+                "sensor",
+                "nordpool",
+                "example",
+                suggested_object_id="nordpool_registered",
+            )
+            .entity_id
+        )
+        self.hass.states.async_set(price, "0.85", {"unit_of_measurement": "SEK/kWh"})
+        entry = await self.correction_entry()
+        flow, form = await self.start_correction(entry, "retail")
+        self.check_price_picker(form)
+        values = dict(
+            self.suggested(form), price_entity=price, price_vat_basis="included"
+        )
+        schema, visible = data_entry_flow._strip_hidden_fields(
+            form["data_schema"], values
+        )
+        review = await flow.async_step_edit_retail(schema(visible))
+        await flow.async_step_confirm_correction(
+            review["data_schema"]({"confirm": True})
+        )
+        self.hass.states.async_remove(price)
+        _, reopened = await self.start_correction(entry, "retail")
+        self.check_price_picker(reopened)
+        saved = self.suggested(reopened)
+        self.assertEqual(saved["price_entity"], price)
+        self.assertEqual(saved["price_vat_basis"], "included")
+        self.assertEqual(saved["vat_basis"], "excluded")
+        self.assertEqual(saved["annual_fee_sek"], "32.50")
+
+    async def test_unregistered_price_added_after_opening_correction(self):
+        entry = await self.correction_entry()
+        flow, form = await self.start_correction(entry, "retail")
+        self.check_price_picker(form)
+        price = "sensor.nordpool_late"
+        self.hass.states.async_set(price, "1.25", {"device_class": "monetary"})
+        data = dict(
+            self.suggested(form), price_entity=price, price_vat_basis="included"
+        )
+        review = await flow.async_step_edit_retail(form["data_schema"](data))
+        self.assertEqual(review["step_id"], "confirm_correction")
+        await flow.async_step_confirm_correction(
+            review["data_schema"]({"confirm": True})
+        )
+        _, reopened = await self.start_correction(entry, "retail")
+        self.assertEqual(self.suggested(reopened)["price_entity"], price)
+
+    async def test_explicit_meter_classes_still_filter(self):
+        fields = self.serialized(await self.flow().async_step_user())
+        for key, expected in (("energy_total", "energy"), ("power", "power")):
+            self.assertEqual(
+                fields[key]["selector"]["entity"]["device_class"], [expected]
+            )
+
+    async def test_ha_loads_labels_and_help_for_real_form_steps(self):
+        loader.async_setup(self.hass)
+        integration = await self.hass.async_add_executor_job(
+            loader.Integration.resolve_from_root,
+            self.hass,
+            custom_components,
+            cf.DOMAIN,
+        )
+        entry = await self.correction_entry()
+        setup = await self.flow(entry).async_step_reconfigure()
+        new = await self.flow(entry).async_step_reconfigure(
+            dict(SOURCES, add_contracts=["retail"])
+        )
+        _, retail = await self.start_correction(entry, "retail")
+        with patch.object(
+            translation, "async_get_integrations", return_value={cf.DOMAIN: integration}
+        ):
+            for lang in ("sv", "en"):
+                labels = await translation.async_get_translations(
+                    self.hass, lang, "config", [cf.DOMAIN]
+                )
+                options = await translation.async_get_translations(
+                    self.hass, lang, "selector", [cf.DOMAIN]
+                )
+                base = f"component.{cf.DOMAIN}.config.step."
+                for form in (setup, new, retail):
+                    fields = self.serialized(form)
+                    prefix = (
+                        f"component.{form['handler']}.config.step.{form['step_id']}"
+                    )
+                    for field in fields:
+                        self.assertNotEqual(labels[f"{prefix}.data.{field}"], field)
+                    if form is setup:
+                        self.assertEqual(
+                            labels[f"{prefix}.data.correct_contract"],
+                            "Komplettera eller korrigera befintlig avtalsversion"
+                            if lang == "sv"
+                            else "Complete or correct an existing contract version",
+                        )
+                        self.assertTrue(
+                            labels[f"{prefix}.data_description.correct_contract"]
+                        )
+                        continue
+                    self.assertEqual(
+                        labels[f"{prefix}.data.price_vat_basis"],
+                        "Moms för spotpriskällan"
+                        if lang == "sv"
+                        else "VAT for the spot price source",
+                    )
+                    for field in ("price_entity", "price_vat_basis"):
+                        self.assertTrue(labels[f"{prefix}.data_description.{field}"])
+                    selector = fields["price_vat_basis"]["selector"]["select"]
+                    for choice in selector["options"]:
+                        self.assertTrue(
+                            options[
+                                f"component.{cf.DOMAIN}.selector.{selector['translation_key']}.options.{choice}"
+                            ]
+                        )
+                for name in cf.SCHEDULES:
+                    add = labels[f"{base}{name}.description"]
+                    edit = labels[f"{base}edit_{name}.description"]
+                    new_date = "nytt startdatum" if lang == "sv" else "new start date"
+                    self.assertIn(new_date, add)
+                    self.assertNotIn(new_date, edit)
+                    self.assertIn("låst" if lang == "sv" else "locked", edit)
+                    self.assertIn("{dates}", edit)
+
     async def test_complete_retail_atomically_and_reload_audit(self):
         entry = await self.correction_entry()
         original = dict(entry.data)
@@ -440,15 +678,13 @@ class ConfigFlowTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(data["markup_sek_kwh"], "-0.010")
         self.assertNotIn("price_entity", data)
         data.update(price_entity="sensor.example_area", price_vat_basis="included")
-        from homeassistant import data_entry_flow
-
         schema, visible = data_entry_flow._strip_hidden_fields(
             form["data_schema"], data
         )
         with patch(
             "homeassistant.util.dt.now", return_value=datetime(2027, 4, 3, tzinfo=UTC)
         ):
-            review = await flow.async_step_retail(schema(visible))
+            review = await flow.async_step_edit_retail(schema(visible))
             self.assertEqual(review["step_id"], "confirm_correction")
             self.assertEqual(
                 review["description_placeholders"]["months"],
@@ -535,7 +771,7 @@ class ConfigFlowTests(unittest.IsolatedAsyncioTestCase):
                 flow, form = await self.start_correction(entry, name)
                 old = self.suggested(form)
                 self.assertEqual(old | expected, old)
-                review = await getattr(flow, "async_step_" + name)(
+                review = await getattr(flow, "async_step_" + form["step_id"])(
                     form["data_schema"](changes)
                 )
                 self.assertEqual(
@@ -552,13 +788,13 @@ class ConfigFlowTests(unittest.IsolatedAsyncioTestCase):
         entry = await self.correction_entry()
         original = json.dumps(dict(entry.data), sort_keys=True)
         flow, form = await self.start_correction(entry, "retail")
-        error = await flow.async_step_retail({"effective_from": "2027-03-01"})
+        error = await flow.async_step_edit_retail({"effective_from": "2027-03-01"})
         self.assertEqual(error["errors"]["base"], "invalid_version")
-        error = await flow.async_step_retail(self.suggested(form))
+        error = await flow.async_step_edit_retail(self.suggested(form))
         self.assertEqual(error["errors"]["base"], "no_changes")
-        error = await flow.async_step_retail({"price_vat_basis": "invalid"})
+        error = await flow.async_step_edit_retail({"price_vat_basis": "invalid"})
         self.assertEqual(error["errors"]["base"], "invalid_retail")
-        review = await flow.async_step_retail({"price_vat_basis": "included"})
+        review = await flow.async_step_edit_retail({"price_vat_basis": "included"})
         error = await flow.async_step_confirm_correction(review["data_schema"]({}))
         self.assertEqual(error["errors"]["base"], "confirmation_required")
         del flow
@@ -570,7 +806,7 @@ class ConfigFlowTests(unittest.IsolatedAsyncioTestCase):
         first, _ = await self.start_correction(entry, "monthly")
         second, _ = await self.start_correction(entry, "monthly")
         for flow, value in [(first, "0.012"), (second, "0.017")]:
-            await flow.async_step_monthly({"invoiced_variable_sek_kwh": value})
+            await flow.async_step_edit_monthly({"invoiced_variable_sek_kwh": value})
         await first.async_step_confirm_correction({"confirm": True})
         result = await second.async_step_confirm_correction({"confirm": True})
         self.assertEqual(result["reason"], "configuration_changed")
@@ -586,7 +822,7 @@ class ConfigFlowTests(unittest.IsolatedAsyncioTestCase):
         with patch(
             "homeassistant.util.dt.now", return_value=datetime(2026, 12, 30, tzinfo=UTC)
         ):
-            await flow.async_step_monthly({"invoiced_variable_sek_kwh": "0.01"})
+            await flow.async_step_edit_monthly({"invoiced_variable_sek_kwh": "0.01"})
         with patch(
             "homeassistant.util.dt.now", return_value=datetime(2027, 1, 1, tzinfo=UTC)
         ):
@@ -626,7 +862,7 @@ class ConfigFlowTests(unittest.IsolatedAsyncioTestCase):
         entry = await self.correction_entry()
         for basis in ("included", "contract"):
             flow, form = await self.start_correction(entry, "retail")
-            review = await flow.async_step_retail(
+            review = await flow.async_step_edit_retail(
                 form["data_schema"]({"price_vat_basis": basis})
             )
             await flow.async_step_confirm_correction(
@@ -640,7 +876,7 @@ class ConfigFlowTests(unittest.IsolatedAsyncioTestCase):
             "included",
         )
         flow, form = await self.start_correction(entry, "billing")
-        review = await flow.async_step_billing(
+        review = await flow.async_step_edit_billing(
             form["data_schema"]({"retail_fixed_monthly_sek": "35"})
         )
         await flow.async_step_confirm_correction(
@@ -712,7 +948,7 @@ class ConfigFlowTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(before["variable_cost_sources"], ["carried_invoiced"])
         with patch("homeassistant.util.dt.now", return_value=now):
             flow, form = await self.start_correction(entry, "retail")
-            review = await flow.async_step_retail(
+            review = await flow.async_step_edit_retail(
                 form["data_schema"](
                     {"price_entity": price, "price_vat_basis": "included"}
                 )
@@ -726,7 +962,7 @@ class ConfigFlowTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(priced["components_net_sek"]["supply"], 288)
             self.assertEqual(priced["fixed_gross_sek"], 0)
             flow, form = await self.start_correction(entry, "monthly")
-            review = await flow.async_step_monthly(
+            review = await flow.async_step_edit_monthly(
                 form["data_schema"]({"invoiced_variable_sek_kwh": "0.03"})
             )
             await flow.async_step_confirm_correction(

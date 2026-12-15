@@ -54,12 +54,12 @@
           "add_contracts": "Välj avsnitt för nya villkor med nytt startdatum. Lämna tomt vid rättelse.",
           "cost_engine": "Använd kostnadsmotorns totalsumma i kortet när underlaget räcker. Befintliga kostnadssensorer finns kvar som reserv.",
           "recalculate_month": "Välj ett datum i månaden för att skapa en ny beräkningsversion med tillgängliga mätdata. Tidigare version bevaras. Lämna tomt i normala fall.",
-          "correct_contract": "Välj ett avsnitt och sedan ett sparat datum. Du får granska berörda månader före sparandet."
+          "correct_contract": "Välj ett avsnitt och ett sparat startdatum. Kontrollera de förifyllda uppgifterna och granska berörda månader innan du sparar."
         }
       },
       "retail": {
         "title": "Elhandel",
-        "description": "Sparade datum • {dates}\n\n✎ markerar versionen du rättar. Startdatumet är då låst. Tomma fält betyder okänt. Ange 0 för noll. Ange fast elpris endast för fastprisavtal. Månadsmedelspot är ett tidsvägt områdespris. Ange även hur rörlig kostnad ska beräknas. Välj daterat belopp och ange 0 om kostnaden saknas enligt avtalet.",
+        "description": "Ange villkoren för ett nytt startdatum. Sparade datum • {dates}\n\nTomma fält betyder okänt. Ange 0 för noll. Ange fast elpris endast för fastprisavtal. Månadsmedelspot är ett tidsvägt områdespris. Ange även hur rörlig kostnad ska beräknas. Välj daterat belopp och ange 0 om kostnaden saknas enligt avtalet.",
         "data": {
           "effective_from": "Gäller från och med",
           "provider": "Företag",
@@ -72,17 +72,17 @@
           "annual_fee_sek": "Fast årsavgift i stället för månadsavgift (kr/år)",
           "variable_mode": "Separat rörlig elhandelskostnad",
           "variable_sek_kwh": "Daterad rörlig kostnad (kr/kWh)",
-          "price_vat_basis": "Momsgrund för spotpriskällan"
+          "price_vat_basis": "Moms för spotpriskällan"
         },
         "data_description": {
-          "price_entity": "Välj en spotprissensor utan påslag eller energiskatt.",
+          "price_entity": "Välj en sensor som visar spotpriset utan påslag eller energiskatt. Ange separat om priset inkluderar moms.",
           "vat_basis": "Gäller manuella priser, även preliminära och fakturerade månadspriser, påslag, rörliga kostnader och fasta avgifter.",
-          "price_vat_basis": "Gäller endast sensorns spotpris och automatiskt månadsmedel. Lämna tomt för att följa avtalets momsgrund som i b6."
+          "price_vat_basis": "Gäller sensorns spotpris och automatiskt beräknat månadsmedel. Lämna tomt för att använda avtalets momsgrund."
         }
       },
       "grid": {
         "title": "Elnät",
-        "description": "Sparade datum • {dates}\n\n✎ markerar versionen du rättar. Startdatumet är då låst. Tomma fält betyder okänt. Ange 0 för noll. Lämna frågan om effektavgift tom om du är osäker. Tidsfönstret gäller effekt och det alternativa överföringspriset. Utan begränsningar gäller alla timmar. Bara direktavtal använder egna effekttoppar.",
+        "description": "Ange villkoren för ett nytt startdatum. Sparade datum • {dates}\n\nTomma fält betyder okänt. Ange 0 för noll. Lämna frågan om effektavgift tom om du är osäker. Tidsfönstret gäller effekt och det alternativa överföringspriset. Utan begränsningar gäller alla timmar. Bara direktavtal använder egna effekttoppar.",
         "data": {
           "effective_from": "Gäller från och med",
           "provider": "Företag",
@@ -106,7 +106,7 @@
       },
       "billing": {
         "title": "Debiteringsavtal",
-        "description": "Sparade datum • {dates}\n\n✎ markerar versionen du rättar. Startdatumet är då låst. Tomma fält betyder okänt. Ange 0 för noll. Ange antingen andel eller avtalat månadsbelopp för varje fast avgift. Utgå från avtalet med den som fakturerar. Avtalade belopp anges inklusive moms. Eget abonnemang innebär hela avgiften och hela förbrukningen.",
+        "description": "Ange villkoren för ett nytt startdatum. Sparade datum • {dates}\n\nTomma fält betyder okänt. Ange 0 för noll. Ange antingen andel eller avtalat månadsbelopp för varje fast avgift. Utgå från avtalet med den som fakturerar. Avtalade belopp anges inklusive moms. Eget abonnemang innebär hela avgiften och hela förbrukningen.",
         "data": {
           "effective_from": "Gäller från och med",
           "mode": "Debiteringsform",
@@ -121,7 +121,7 @@
       },
       "monthly": {
         "title": "Månadspriser och fakturauppgifter",
-        "description": "Sparade datum • {dates}\n\n✎ markerar versionen du rättar. Startdatumet är då låst. Ange pris före separata avgifter från valt datum inom månaden. Elpris och rörliga kostnader följer avtalets momsgrund. Fakturerat belopp har företräde. Använd rättelse för att komplettera ett sparat datum.",
+        "description": "Ange villkoren för ett nytt startdatum. Sparade datum • {dates}\n\nAnge pris före separata avgifter från valt datum inom månaden. Elpris och rörliga kostnader följer avtalets momsgrund. Fakturerat belopp har företräde.",
         "data": {
           "effective_from": "Gäller från och med",
           "preliminary_sek_kwh": "Preliminärt pris (kr/kWh)",
@@ -133,7 +133,7 @@
       },
       "tax": {
         "title": "Energiskatt",
-        "description": "Sparade datum • {dates}\n\n✎ markerar versionen du rättar. Startdatumet är då låst. Välj nedsättning endast för berättigade hushåll. Manuellt belopp efter eventuellt avdrag gäller till årets slut.",
+        "description": "Ange villkoren för ett nytt startdatum. Sparade datum • {dates}\n\nVälj nedsättning endast för berättigade hushåll. Manuellt belopp efter eventuellt avdrag gäller till årets slut.",
         "data": {
           "effective_from": "Gäller från och med",
           "tax_mode": "Skattesats",
@@ -154,6 +154,89 @@
         "data": {
           "schedule": "Avsnitt",
           "confirm": "Jag bekräftar rättelsen och dess historiska konsekvenser"
+        }
+      },
+      "edit_retail": {
+        "title": "Rättelse – Elhandel",
+        "description": "Rätta uppgifterna som gäller från **{dates}**. Startdatumet är låst och sparade värden är förifyllda.\n\nTomma fält betyder okänt. Ange 0 för noll. Ange fast elpris endast för fastprisavtal. Månadsmedelspot är ett tidsvägt områdespris. Ange även hur rörlig kostnad ska beräknas. Välj daterat belopp och ange 0 om kostnaden saknas enligt avtalet.",
+        "data": {
+          "effective_from": "Gäller från och med",
+          "provider": "Företag",
+          "vat_basis": "Momsgrund för avtalets belopp",
+          "monthly_fee_sek": "Fast avgift (kr/månad)",
+          "price_model": "Prismodell",
+          "fixed_price_sek_kwh": "Fast elpris (kr/kWh)",
+          "markup_sek_kwh": "Påslag eller rabatt (kr/kWh)",
+          "price_entity": "Extern prissensor",
+          "annual_fee_sek": "Fast årsavgift i stället för månadsavgift (kr/år)",
+          "variable_mode": "Separat rörlig elhandelskostnad",
+          "variable_sek_kwh": "Daterad rörlig kostnad (kr/kWh)",
+          "price_vat_basis": "Moms för spotpriskällan"
+        },
+        "data_description": {
+          "price_entity": "Välj en sensor som visar spotpriset utan påslag eller energiskatt. Ange separat om priset inkluderar moms.",
+          "vat_basis": "Gäller manuella priser, även preliminära och fakturerade månadspriser, påslag, rörliga kostnader och fasta avgifter.",
+          "price_vat_basis": "Gäller sensorns spotpris och automatiskt beräknat månadsmedel. Lämna tomt för att använda avtalets momsgrund."
+        }
+      },
+      "edit_grid": {
+        "title": "Rättelse – Elnät",
+        "description": "Rätta uppgifterna som gäller från **{dates}**. Startdatumet är låst och sparade värden är förifyllda.\n\nTomma fält betyder okänt. Ange 0 för noll. Lämna frågan om effektavgift tom om du är osäker. Tidsfönstret gäller effekt och det alternativa överföringspriset. Utan begränsningar gäller alla timmar. Bara direktavtal använder egna effekttoppar.",
+        "data": {
+          "effective_from": "Gäller från och med",
+          "provider": "Företag",
+          "vat_basis": "Moms för angivna belopp",
+          "monthly_fee_sek": "Fast avgift (kr/månad)",
+          "fuse_ampere": "Huvudsäkring (A)",
+          "transfer_sek_kwh": "Överföringsavgift (kr/kWh)",
+          "demand_charge_applies": "Gäller effektavgift?",
+          "annual_fee_sek": "Fast årsavgift i stället för månadsavgift (kr/år)",
+          "demand_sek_kw": "Effektpris (kr/kW per månad)",
+          "interval_minutes": "Mätintervall för effekt",
+          "peak_count": "Antal toppar i medelvärdet (1–31)",
+          "one_peak_per_day": "Högst en topp per dygn",
+          "window_transfer_sek_kwh": "Överföringspris inom tidsfönstret (kr/kWh)",
+          "window_start": "Från hel timme (0–23)",
+          "window_end": "Till hel timme, exklusive (1–24)",
+          "active_months": "Aktiva månader (t.ex. 11,12,1,2)",
+          "weekdays_only": "Endast måndag–fredag",
+          "excluded_dates": "Undantagna datum (ÅÅÅÅ-MM-DD, separera med komma)"
+        }
+      },
+      "edit_billing": {
+        "title": "Rättelse – Debiteringsavtal",
+        "description": "Rätta uppgifterna som gäller från **{dates}**. Startdatumet är låst och sparade värden är förifyllda.\n\nTomma fält betyder okänt. Ange 0 för noll. Ange antingen andel eller avtalat månadsbelopp för varje fast avgift. Utgå från avtalet med den som fakturerar. Avtalade belopp anges inklusive moms. Eget abonnemang innebär hela avgiften och hela förbrukningen.",
+        "data": {
+          "effective_from": "Gäller från och med",
+          "mode": "Debiteringsform",
+          "measured_energy_share_percent": "Andel av uppmätt energi (%)",
+          "retail_fixed_percent": "Elhandel – andel av fast avgift (%)",
+          "retail_fixed_monthly_sek": "Elhandel – avtalad fast månadsavgift (kr/månad)",
+          "grid_fixed_percent": "Elnät – andel av fast avgift (%)",
+          "grid_fixed_monthly_sek": "Elnät – avtalad fast månadsavgift (kr/månad)",
+          "demand_fixed_percent": "Effektavgift – andel (%)",
+          "demand_fixed_monthly_sek": "Effektavgift – avtalat belopp (kr/månad)"
+        }
+      },
+      "edit_monthly": {
+        "title": "Rättelse – Månadspriser och fakturauppgifter",
+        "description": "Rätta uppgifterna som gäller från **{dates}**. Startdatumet är låst och sparade värden är förifyllda.\n\nAnge pris före separata avgifter från valt datum inom månaden. Elpris och rörliga kostnader följer avtalets momsgrund. Fakturerat belopp har företräde.",
+        "data": {
+          "effective_from": "Gäller från och med",
+          "preliminary_sek_kwh": "Preliminärt pris (kr/kWh)",
+          "invoiced_sek_kwh": "Fakturerat pris (kr/kWh)",
+          "preliminary_variable_sek_kwh": "Preliminär rörlig kostnad (kr/kWh)",
+          "invoiced_variable_sek_kwh": "Fakturerad rörlig kostnad (kr/kWh)",
+          "site_demand_gross_sek": "Fastighetens fakturerade effektavgift inkl. moms (kr/månad)"
+        }
+      },
+      "edit_tax": {
+        "title": "Rättelse – Energiskatt",
+        "description": "Rätta uppgifterna som gäller från **{dates}**. Startdatumet är låst och sparade värden är förifyllda.\n\nVälj nedsättning endast för berättigade hushåll. Manuellt belopp efter eventuellt avdrag gäller till årets slut.",
+        "data": {
+          "effective_from": "Gäller från och med",
+          "tax_mode": "Skattesats",
+          "tax_sek_kwh": "Manuell skatt exklusive moms (kr/kWh)"
         }
       }
     },

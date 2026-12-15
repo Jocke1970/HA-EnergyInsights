@@ -1,10 +1,20 @@
-# Development handoff — 2026.12.0b7
+# Development handoff — 2026.12.0b8
 
-The current HACS prerelease is [v2026.12.0b6](https://github.com/Jocke1970/HA-EnergyInsights/releases/tag/v2026.12.0b6) at `b3b6b73`. The maintainer approved installation, CSV migration and archive persistence on the Raspberry Pi. **Keep the legacy files and original CSV. Leave the legacy automation off.**
+The current HACS prerelease is [v2026.12.0b7](https://github.com/Jocke1970/HA-EnergyInsights/releases/tag/v2026.12.0b7) at `7dc496c`. Development of b8 is authorized on dev only. Publication requires separate approval. **Keep the legacy files and original CSV. Leave the legacy automation off.**
 
-## b7 development
+## b7 runtime verification
 
-The maintainer approved development on dev only. Keep the existing opt-in switch, legacy fallback, b5 storage and CSV format. No b7 release or live installation has been authorized.
+The maintainer installed b7 and verified backward compatibility, saved terms, archive diagnostics and prefilled retail terms. Financial verification stopped at the external price picker. Searching by full entity ID, object ID or `nordpool` returned no match for an active sensor. It reports SEK/kWh including VAT without markup, 96 intervals on a normal day, `raw_today`, `raw_tomorrow`, device class `monetary` and state class `total`.
+
+The UI displayed raw keys `correct_contract` and `price_vat_basis`. It also said contract VAT applied to the sensor and requested terms for a new date during correction. These symptoms match the b6 translations. The b7 tag contains both labels and separate VAT guidance. The live translation source and any browser caching remain unconfirmed.
+
+## b8 configuration fixes
+
+- HA 2026.12.2 serialized an explicit `device_class=None` as an empty list. Replaying the serialized retail selector through the [HA frontend filter](https://github.com/home-assistant/frontend/blob/20261125.5/src/data/selector.ts) and [entity picker](https://github.com/home-assistant/frontend/blob/20261125.5/src/data/entity/entity_picker.ts) returned zero of three sample sensors on b7. With the optional filter omitted, all three qualified, including a state-only Nord Pool example, a registered sensor and an unclassified sensor. A switch stayed excluded.
+- HA reads current sensor states directly. The retail field avoids a fixed list of IDs captured when the form opened. Previously selected IDs remain prefilled even if a state is temporarily missing. Explicit energy and power filters remain in place. No sensor changes, template workaround, migration or recalculation are required for the update.
+- New terms and corrections have separate English and Swedish step descriptions. The five `edit_*` steps share their original validation and confirmation paths. Tests check the serialized forms and the labels loaded by HA, including `reconfigure`, `retail` and `edit_retail`.
+- After an approved HACS update, restart HA and reopen the flow in a freshly reloaded browser. Verify both languages, both spot models and all three search queries for a new version and a correction. Cancel the trial new version. If old help persists, compare installed translation files and the browser's loaded config and selector translations with the release before assuming a cache issue.
+- Confirm the correction only after reviewing the affected months. Reopen after restart and check the sensor ID, independent VAT selection, original fees, dates, cost history and archive status. The financial and performance checks below remain open.
 
 - [VAT and corrections](COST_ENGINE.md#contract-and-sensor-vat) describes the two VAT inputs and the correction workflow. Choose the saved retail version, add the missing clean spot sensor and select its VAT setting. Keep the original start date, manual rates and allocations. Review affected months before confirming. No separate recalculation request is needed for those months.
 - In an approved HACS build, verify the missing source warning clears with sufficient price history. Check measured and billed kWh, fee provenance, both VAT bases, VAT charged once, prior revisions, restart and cache behavior. An automatic monthly estimate or carried fee remains estimated. Verify the original archive diagnostics and the [first live monthly close](#first-live-monthly-close).

@@ -54,12 +54,12 @@
           "add_contracts": "Select sections for new terms with a new start date. Leave blank for a correction.",
           "cost_engine": "Use the calculated total on the card when sufficient data is available. Existing cost sensors remain available for fallback.",
           "recalculate_month": "Choose any date in the month to start a new calculation revision with available readings. The previous revision is retained. Normally leave blank.",
-          "correct_contract": "Choose a section, then a saved date. Review the affected months before saving."
+          "correct_contract": "Choose a section and a saved start date. Check the prefilled values and review the affected months before saving."
         }
       },
       "retail": {
         "title": "Electricity supply",
-        "description": "Saved dates • {dates}\n\n✎ marks the version being corrected. Its start date is locked. Blank fields mean unknown. Enter 0 for zero. Enter a fixed price only for a fixed-price contract. Monthly average spot uses a time-weighted area rate. Specify how to price variable fees for this model. Select a dated rate of 0 if the contract has no such fee.",
+        "description": "Enter terms for a new start date. Saved dates • {dates}\n\nBlank fields mean unknown. Enter 0 for zero. Enter a fixed price only for a fixed-price contract. Monthly average spot uses a time-weighted area rate. Specify how to price variable fees for this model. Select a dated rate of 0 if the contract has no such fee.",
         "data": {
           "effective_from": "Effective from",
           "provider": "Provider",
@@ -72,17 +72,17 @@
           "annual_fee_sek": "Annual fee instead of monthly fee (SEK/year)",
           "variable_mode": "Separate variable retail fee",
           "variable_sek_kwh": "Dated variable fee (SEK/kWh)",
-          "price_vat_basis": "Spot price sensor VAT basis"
+          "price_vat_basis": "VAT for the spot price source"
         },
         "data_description": {
-          "price_entity": "Select a spot sensor without markup or energy tax.",
+          "price_entity": "Choose a sensor that reports the spot price without markup or energy tax. Specify separately whether the price includes VAT.",
           "vat_basis": "Applies to manual rates, including preliminary and invoiced monthly prices, markup, variable fees and subscriptions.",
-          "price_vat_basis": "Only for sensor spot prices and automatic monthly averages. Leave blank to use the contract VAT basis as in b6."
+          "price_vat_basis": "Applies to the sensor price and the automatic monthly average. Leave blank to use the contract VAT basis."
         }
       },
       "grid": {
         "title": "Electricity grid",
-        "description": "Saved dates • {dates}\n\n✎ marks the version being corrected. Its start date is locked. Blank fields mean unknown. Enter 0 for zero. Leave the demand charge field blank if it is unknown. The window applies to demand and the alternate transfer rate. No restrictions means all hours. Only direct subscriptions use metered peaks.",
+        "description": "Enter terms for a new start date. Saved dates • {dates}\n\nBlank fields mean unknown. Enter 0 for zero. Leave the demand charge field blank if it is unknown. The window applies to demand and the alternate transfer rate. No restrictions means all hours. Only direct subscriptions use metered peaks.",
         "data": {
           "effective_from": "Effective from",
           "provider": "Provider",
@@ -106,7 +106,7 @@
       },
       "billing": {
         "title": "Billing agreement",
-        "description": "Saved dates • {dates}\n\n✎ marks the version being corrected. Its start date is locked. Blank fields mean unknown. Enter 0 for zero. For each fixed fee, enter either a percentage or an agreed monthly amount. Use the terms agreed with the biller. Agreed amounts include VAT. Direct subscription means full fees and all metered energy.",
+        "description": "Enter terms for a new start date. Saved dates • {dates}\n\nBlank fields mean unknown. Enter 0 for zero. For each fixed fee, enter either a percentage or an agreed monthly amount. Use the terms agreed with the biller. Agreed amounts include VAT. Direct subscription means full fees and all metered energy.",
         "data": {
           "effective_from": "Effective from",
           "mode": "Billing mode",
@@ -121,7 +121,7 @@
       },
       "monthly": {
         "title": "Monthly rates and invoice inputs",
-        "description": "Saved dates • {dates}\n\n✎ marks the version being corrected. Its start date is locked. Enter energy prices before separate fees from the selected date in the month. Energy prices and variable fees use the contract VAT basis. Invoiced values take precedence. Use correction to complete a saved date.",
+        "description": "Enter terms for a new start date. Saved dates • {dates}\n\nEnter energy prices before separate fees from the selected date in the month. Energy prices and variable fees use the contract VAT basis. Invoiced values take precedence.",
         "data": {
           "effective_from": "Effective from",
           "preliminary_sek_kwh": "Preliminary rate (SEK/kWh)",
@@ -133,7 +133,7 @@
       },
       "tax": {
         "title": "Energy tax",
-        "description": "Saved dates • {dates}\n\n✎ marks the version being corrected. Its start date is locked. Select the reduction only for eligible households. A manual rate after any deduction applies until year-end.",
+        "description": "Enter terms for a new start date. Saved dates • {dates}\n\nSelect the reduction only for eligible households. A manual rate after any deduction applies until year-end.",
         "data": {
           "effective_from": "Effective from",
           "tax_mode": "Tax rate",
@@ -154,6 +154,89 @@
         "data": {
           "schedule": "Section",
           "confirm": "I confirm the correction and its effect on historical calculations"
+        }
+      },
+      "edit_retail": {
+        "title": "Correction – Electricity supply",
+        "description": "Correct the terms effective from **{dates}**. The start date is locked and saved values are prefilled.\n\nBlank fields mean unknown. Enter 0 for zero. Enter a fixed price only for a fixed-price contract. Monthly average spot uses a time-weighted area rate. Specify how to price variable fees for this model. Select a dated rate of 0 if the contract has no such fee.",
+        "data": {
+          "effective_from": "Effective from",
+          "provider": "Provider",
+          "vat_basis": "Contract VAT basis",
+          "monthly_fee_sek": "Fixed fee (SEK/month)",
+          "price_model": "Price model",
+          "fixed_price_sek_kwh": "Fixed price (SEK/kWh)",
+          "markup_sek_kwh": "Markup or discount (SEK/kWh)",
+          "price_entity": "External price sensor",
+          "annual_fee_sek": "Annual fee instead of monthly fee (SEK/year)",
+          "variable_mode": "Separate variable retail fee",
+          "variable_sek_kwh": "Dated variable fee (SEK/kWh)",
+          "price_vat_basis": "VAT for the spot price source"
+        },
+        "data_description": {
+          "price_entity": "Choose a sensor that reports the spot price without markup or energy tax. Specify separately whether the price includes VAT.",
+          "vat_basis": "Applies to manual rates, including preliminary and invoiced monthly prices, markup, variable fees and subscriptions.",
+          "price_vat_basis": "Applies to the sensor price and the automatic monthly average. Leave blank to use the contract VAT basis."
+        }
+      },
+      "edit_grid": {
+        "title": "Correction – Electricity grid",
+        "description": "Correct the terms effective from **{dates}**. The start date is locked and saved values are prefilled.\n\nBlank fields mean unknown. Enter 0 for zero. Leave the demand charge field blank if it is unknown. The window applies to demand and the alternate transfer rate. No restrictions means all hours. Only direct subscriptions use metered peaks.",
+        "data": {
+          "effective_from": "Effective from",
+          "provider": "Provider",
+          "vat_basis": "VAT basis for entered amounts",
+          "monthly_fee_sek": "Fixed fee (SEK/month)",
+          "fuse_ampere": "Main fuse (A)",
+          "transfer_sek_kwh": "Transfer charge (SEK/kWh)",
+          "demand_charge_applies": "Does a demand charge apply?",
+          "annual_fee_sek": "Annual fee instead of monthly fee (SEK/year)",
+          "demand_sek_kw": "Demand rate (SEK/kW per month)",
+          "interval_minutes": "Demand interval",
+          "peak_count": "Number of peaks to average (1–31)",
+          "one_peak_per_day": "At most one peak per day",
+          "window_transfer_sek_kwh": "Transfer rate inside window (SEK/kWh)",
+          "window_start": "Start hour (0–23)",
+          "window_end": "End hour, exclusive (1–24)",
+          "active_months": "Active months (e.g. 11,12,1,2)",
+          "weekdays_only": "Monday–Friday only",
+          "excluded_dates": "Excluded dates (YYYY-MM-DD, comma separated)"
+        }
+      },
+      "edit_billing": {
+        "title": "Correction – Billing agreement",
+        "description": "Correct the terms effective from **{dates}**. The start date is locked and saved values are prefilled.\n\nBlank fields mean unknown. Enter 0 for zero. For each fixed fee, enter either a percentage or an agreed monthly amount. Use the terms agreed with the biller. Agreed amounts include VAT. Direct subscription means full fees and all metered energy.",
+        "data": {
+          "effective_from": "Effective from",
+          "mode": "Billing mode",
+          "measured_energy_share_percent": "Share of metered energy (%)",
+          "retail_fixed_percent": "Retail – share of fixed fee (%)",
+          "retail_fixed_monthly_sek": "Retail – agreed fixed monthly fee (SEK/month)",
+          "grid_fixed_percent": "Grid – share of fixed fee (%)",
+          "grid_fixed_monthly_sek": "Grid – agreed fixed monthly fee (SEK/month)",
+          "demand_fixed_percent": "Demand charge share (%)",
+          "demand_fixed_monthly_sek": "Demand charge agreed amount (SEK/month)"
+        }
+      },
+      "edit_monthly": {
+        "title": "Correction – Monthly rates and invoice inputs",
+        "description": "Correct the terms effective from **{dates}**. The start date is locked and saved values are prefilled.\n\nEnter energy prices before separate fees from the selected date in the month. Energy prices and variable fees use the contract VAT basis. Invoiced values take precedence.",
+        "data": {
+          "effective_from": "Effective from",
+          "preliminary_sek_kwh": "Preliminary rate (SEK/kWh)",
+          "invoiced_sek_kwh": "Invoiced rate (SEK/kWh)",
+          "preliminary_variable_sek_kwh": "Preliminary variable fee (SEK/kWh)",
+          "invoiced_variable_sek_kwh": "Invoiced variable fee (SEK/kWh)",
+          "site_demand_gross_sek": "Invoiced property demand charge incl. VAT (SEK/month)"
+        }
+      },
+      "edit_tax": {
+        "title": "Correction – Energy tax",
+        "description": "Correct the terms effective from **{dates}**. The start date is locked and saved values are prefilled.\n\nSelect the reduction only for eligible households. A manual rate after any deduction applies until year-end.",
+        "data": {
+          "effective_from": "Effective from",
+          "tax_mode": "Tax rate",
+          "tax_sek_kwh": "Manual rate excluding VAT (SEK/kWh)"
         }
       }
     },

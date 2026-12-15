@@ -1,6 +1,6 @@
 # Roadmap — full electricity cost engine
 
-The maintainer installed HACS `2026.12.0b6` and verified contract storage and retained archive diagnostics. Economic verification awaits the b7 price source correction. The first live monthly write is pending. The b4 UI remains frozen.
+The maintainer verified compatibility, contract data, archive diagnostics and retail prefill on HACS b7. The external price selector blocked financial verification. The first live monthly write is pending. The b4 UI remains frozen.
 
 ## Scope and principles
 
@@ -80,15 +80,24 @@ HACS b6 was published at `b3b6b73` after the b5 restart checks. See [Cost engine
 
 ### b7 — Contract Management & VAT Handling
 
-Development on `dev` only. HACS publication needs separate approval.
+Released through HACS at `7dc496c`. See [b7 runtime verification](HANDOFF.md#b7-runtime-verification).
 
 - [x] Record the b6 runtime outcome and missing sensor limitation in [the handoff](HANDOFF.md#b6-runtime-verification).
 - [x] Separate the optional spot sensor VAT basis from contract amounts for individual spot and automatic monthly averages. Preserve b6 inheritance and show the two bases in diagnostics.
 - [x] Separate new versions from corrections in all five schedules. Lock the selected date, prefill saved terms, confirm historical impact and publish the update atomically.
 - [x] Preserve superseded inputs and calculation revisions. Include downstream carried fees and partial boundary months. Recheck cache compatibility when a correction keeps the same date.
 - [x] Localize forms and diagnostics, fix literal newline escapes and test the complete correction path with synthetic data.
-- [ ] After a separately approved b7 release, verify sensor completion, prices, VAT, carried fees and billing allocation against private evidence. Check persistence after a live restart and confirm archive diagnostics are unchanged.
+- [x] Verify existing installation compatibility, saved terms, archive diagnostics and prefilled retail data.
+- [ ] Complete the missing price source and verify prices, VAT, carried fees and billing allocation against private evidence. Recheck persistence and archive diagnostics after a live restart.
 - [ ] Retain every open b5 and b6 check, including the first actual December close on 2027-01-01 at or after 01:00 local time.
+
+### b8 — Price Entity Selector & Configuration Fixes
+
+Development on `dev` only. Separate approval is required for a HACS release.
+
+- [x] Reproduce the empty price picker in the HA frontend filter and omit the empty device class constraint. Cover active registered and state-only sensors, new terms, corrections, prefill and independent sensor VAT.
+- [x] Address raw field names and outdated VAT and new-date guidance. Load Swedish and English translations for the actual form steps, including distinct correction instructions.
+- [ ] Repeat [the live picker and translation checks](HANDOFF.md#b8-configuration-fixes) on an approved build. Finish the open financial, persistence, Pi performance and monthly close checks above.
 
 ### Stable — after verification
 - [ ] Obtain maintainer approval after runtime, persistence, performance, billing and migration checks.
