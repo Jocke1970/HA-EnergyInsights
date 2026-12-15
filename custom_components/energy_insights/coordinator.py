@@ -144,6 +144,7 @@ class EnergyInsightsData:
     net_cost_month_rows: int
     monthly_history: list[dict[str, Any]]
     calculated_cost: dict[str, Any] | None = None
+    price_recovery: dict[str, Any] | None = None
     cost_history: list[dict[str, Any]] | None = None
     agreement: dict[str, Any] | None = None
     current_month: str | None = None
@@ -1266,6 +1267,7 @@ class EnergyInsightsCoordinator(DataUpdateCoordinator[EnergyInsightsData]):
             ),
             monthly_history=monthly_history,
             calculated_cost=cost,
+            price_recovery=self._costs.diagnostics if self._costs else None,
             cost_history=months,
             agreement=agreement,
             current_month=current_month_key,

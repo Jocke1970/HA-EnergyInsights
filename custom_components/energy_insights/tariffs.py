@@ -6,7 +6,7 @@ from datetime import date, datetime
 from decimal import Decimal as D
 
 from .contracts import PriceModel, active_on
-from .cost_intervals import ordered
+from .cost_intervals import gaps, number, ordered
 
 
 def _month_retail(history, day):
@@ -27,14 +27,21 @@ def area_sources(history, day):
     }
 
 
-def compatible_price(history, day, source, item):
-    """Recorder values are raw. Service integrals may already include VAT.
+RAW_ORIGINS = {"nordpool_daily", "nordpool_hourly"}
 
-    Keep b6 behavior without an explicit override. For explicitly configured
-    inputs, prefer Recorder over an unlabelled or incompatible service result.
-    """
+
+def compatible_price(history, day, source, item):
+    """New service facts are always net. Legacy extrema follow sensor VAT."""
+    if number(item.get("weighted")) is None:
+        return False
+    if item.get("origin") in RAW_ORIGINS:
+        return (
+            item.get("unit") == "SEK/kWh"
+            and item.get("vat_basis") == "excluded"
+            and item.get("area") in ("SE1", "SE2", "SE3", "SE4")
+        )
     if item.get("origin") != "nordpool":
-        return True
+        return item.get("origin") in (None, "recorder")
     return all(
         r.price_vat_basis is None or r.price_vat_basis == item.get("vat_basis")
         for r in _month_retail(history, day)
@@ -47,11 +54,15 @@ def compatible_price(history, day, source, item):
 def price_integral(prices, start, end):
     """Sum SEK/kWh × elapsed seconds, independent of the meter's load profile."""
     weighted, seconds = D(0), 0
-    for p in ordered(prices):
+    prices = ordered(prices)
+    for p in prices:
         duration = max(0, min(p.end, end) - max(p.start, start))
         weighted += duration * p.value
         seconds += duration
-    return {"weighted": str(weighted), "seconds": seconds}
+    fact = {"weighted": str(weighted), "seconds": seconds}
+    if seconds < end - start:
+        fact["gaps"] = gaps(prices, start, end)
+    return fact
 
 
 def monthly_value(history, day, since, field, *, carry=False):
@@ -149,6 +160,19 @@ def grid_facts(grid, day, tz, start, end, energy, *, demand, missing, issues):
     return facts
 
 
+def _matched_seconds(row, fact):
+    """Count the union of gaps once, including disjoint energy and price outages."""
+    limit = min(row["matched_seconds"], fact.get("seconds", 0))
+    if not row.get("energy_gaps") or not fact.get("gaps"):
+        return limit
+    covered = row["seconds"]
+    cursor = 0
+    for start, end in sorted(row["energy_gaps"] + fact["gaps"]):
+        covered -= max(0, end - max(start, cursor))
+        cursor = max(cursor, end)
+    return min(limit, covered)
+
+
 def settle(days):
     """Price a copy. A change to today's mean must never rewrite earlier days."""
     if not any(d.get("average_source") or d.get("peak_terms") for d in days):
@@ -173,30 +197,43 @@ def settle(days):
         for source in {r["average_source"] for r in rows if r.get("average_source")}:
             facts = [r.get("areas", {}).get(source, {}) for r in rows]
             seconds = sum(f.get("seconds", 0) for f in facts)
-            mean = None
-            if continuous and seconds == elapsed:
-                mean = sum(D(f["weighted"]) for f in facts) / elapsed
+            complete = (
+                continuous
+                and seconds == elapsed
+                and all(
+                    f.get("seconds") == r["seconds"]
+                    for f, r in zip(facts, rows, strict=True)
+                )
+            )
+            # Raw services already provide net prices. Only sensor-basis facts
+            # (including the old extrema cache) follow the retail VAT divisor.
+            raw = sum(
+                (D(f["weighted"]) for f in facts if f.get("origin") in RAW_ORIGINS),
+                D(0),
+            )
+            sensor = sum(
+                (
+                    D(f["weighted"])
+                    for f in facts
+                    if f.get("origin") not in RAW_ORIGINS and f.get("seconds")
+                ),
+                D(0),
+            )
             for r in rows:
                 if r.get("average_source") != source:
                     continue
-                if mean is None:
+                if not complete:
                     r["issues"].add("price_gap")
                     r["matched_seconds"] = (
-                        min(
-                            r["matched_seconds"],
-                            r["areas"].get(source, {}).get("seconds", 0),
-                        )
+                        _matched_seconds(r, r["areas"].get(source, {}))
                         if continuous
                         else 0
                     )
-                elif (
-                    r["billed"] is not None
-                    and r["energy_seconds"] == r["seconds"]
-                    and r.get("average_divisor")
-                ):
-                    rate = mean / D(r["average_divisor"])
+                elif r.get("average_divisor"):
+                    rate = (raw + sensor / D(r["average_divisor"])) / elapsed
                     means[f"{month}:{source}"] = rate
-                    r["net"]["supply"] = str(rate * D(r["billed"]))
+                    if r["billed"] is not None and r["energy_seconds"] == r["seconds"]:
+                        r["net"]["supply"] = str(rate * D(r["billed"]))
         groups = defaultdict(list)
         for row in rows:
             if row.get("peak_terms"):

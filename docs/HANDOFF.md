@@ -1,6 +1,20 @@
-# Development handoff — 2026.12.0b8
+# Development handoff — 2026.12.0b9
 
-The current HACS prerelease is [v2026.12.0b7](https://github.com/Jocke1970/HA-EnergyInsights/releases/tag/v2026.12.0b7) at `7dc496c`. Development of b8 is authorized on dev only. Publication requires separate approval. **Keep the legacy files and original CSV. Leave the legacy automation off.**
+The current HACS prerelease is [v2026.12.0b8](https://github.com/Jocke1970/HA-EnergyInsights/releases/tag/v2026.12.0b8) at `debf1f7`. Development of b9 is authorized on dev only. Publication requires separate approval. **Keep the legacy files and original CSV. Leave the legacy automation off.**
+
+## b8 runtime verification
+
+The maintainer verified the price picker, translations, saved-version correction and separate sensor VAT in real HA. No contract edit is needed. The engine reported `missing: []`, `incomplete`, 57.51% matched coverage and 99.95% energy coverage. Both `price_gap` and `energy_gap` were present. Only Recorder contributed area prices and no monthly mean was available.
+
+The maintainer obtained HTTP 200 from `nordpool.daily` and `nordpool.monthly` for SE3, SEK and year `"2026"`. An integer year returned HTTP 400. Both responses included the daily through yearly arrays. The daily series contained 350 dates from January 1 through December 16. The December 1 `nordpool.hourly` response contained 96 quarter-hour deliveries with UTC timestamps.
+
+## b9 recovery and live checks
+
+Reproduction on unmodified b8 showed zero CE service calls with a separate retail sensor and partial Recorder history. The coordinator populated extrema only for `price_net`. Registry and config entry lookup were mandatory there. The ledger required the same entity and a compatible full-day integral, including the selected sensor VAT basis when explicit. No direct recovery existed for the contract sensor. The specific registry binding and contents of the live cache have not been inspected.
+
+- On an approved HACS build, open November and December without changing the agreements. Inspect `calculated_cost` and [`price_recovery`](COST_ENGINE.md#historical-price-recovery). Check daily source coverage, elapsed intervals, VAT once and the Recorder cutoff. Compare amounts to the private bill only if energy coverage is complete.
+- Inspect `energy_gaps.periods` independently. Missing one cumulative reading in a synthetic five-minute series removed two adjacent increments when no complete hourly replacement existed. This reproduces a failure mode. The cause of the live 0.05 percentage-point shortfall is unknown. Compare the meter sums on both sides, hourly coverage and the final flushed bucket.
+- Reopen after restart. Check ledger reuse, previous revisions, unchanged fee inputs, archive diagnostics, time spent and Recorder load. Keep the [first live monthly close](#first-live-monthly-close), external backup, other writers and earlier technical debt open.
 
 ## b7 runtime verification
 
@@ -13,10 +27,8 @@ The UI displayed raw keys `correct_contract` and `price_vat_basis`. It also said
 - HA 2026.12.2 serialized an explicit `device_class=None` as an empty list. Replaying the serialized retail selector through the [HA frontend filter](https://github.com/home-assistant/frontend/blob/20261125.5/src/data/selector.ts) and [entity picker](https://github.com/home-assistant/frontend/blob/20261125.5/src/data/entity/entity_picker.ts) returned zero of three sample sensors on b7. With the optional filter omitted, all three qualified, including a state-only Nord Pool example, a registered sensor and an unclassified sensor. A switch stayed excluded.
 - HA reads current sensor states directly. The retail field avoids a fixed list of IDs captured when the form opened. Previously selected IDs remain prefilled even if a state is temporarily missing. Explicit energy and power filters remain in place. No sensor changes, template workaround, migration or recalculation are required for the update.
 - New terms and corrections have separate English and Swedish step descriptions. The five `edit_*` steps share their original validation and confirmation paths. Tests check the serialized forms and the labels loaded by HA, including `reconfigure`, `retail` and `edit_retail`.
-- After an approved HACS update, restart HA and reopen the flow in a freshly reloaded browser. Verify both languages, both spot models and all three search queries for a new version and a correction. Cancel the trial new version. If old help persists, compare installed translation files and the browser's loaded config and selector translations with the release before assuming a cache issue.
-- Confirm the correction only after reviewing the affected months. Reopen after restart and check the sensor ID, independent VAT selection, original fees, dates, cost history and archive status. The financial and performance checks below remain open.
+- The maintainer subsequently completed the [VAT and correction](COST_ENGINE.md#contract-and-sensor-vat) workflow in b8. Verify the saved sensor, VAT, original fees, dates and history again after a live restart. Retain the full language and search matrix for regression checks.
 
-- [VAT and corrections](COST_ENGINE.md#contract-and-sensor-vat) describes the two VAT inputs and the correction workflow. Choose the saved retail version, add the missing clean spot sensor and select its VAT setting. Keep the original start date, manual rates and allocations. Review affected months before confirming. No separate recalculation request is needed for those months.
 - In an approved HACS build, verify the missing source warning clears with sufficient price history. Check measured and billed kWh, fee provenance, both VAT bases, VAT charged once, prior revisions, restart and cache behavior. An automatic monthly estimate or carried fee remains estimated. Verify the original archive diagnostics and the [first live monthly close](#first-live-monthly-close).
 - The automated correction tests use synthetic schedules, HA config entries, temporary Store files and simulated Recorder reads. No private invoices or installation settings were imported. The open performance, live restart and financial checks below still apply.
 
@@ -110,6 +122,7 @@ The 2.36 kWh annual difference and coverage gaps remain unexplained. CPU snapsho
 - [Cost engine](COST_ENGINE.md) documents the configuration, source inventory, external tax verification, sensor attributes, assumptions and correction procedure.
 - `contracts.py` reads b1 histories and adds independent monthly and tax schedules. `config_flow.py` stages updates until the last step. `contract_changes.py` handles form values and period dependencies. Only explicit opt-in activates `CostHistory`.
 - `cost_intervals.py` handles Recorder sums, price normalization and matching. `energy_tax.py` covers 2026 and 2027. `cost_engine.py` calculates local days and aggregates unrounded components. `cost_history.py` owns the HA Store and revisions.
+- `price_recovery.py` validates the custom Nord Pool services and exposes bounded diagnostics outside Recorder. `tariffs.py` combines sensor and net service prices by elapsed seconds.
 - `dashboard.py` selects dated terms and summarizes active revisions. `cost_history.py` caches archived summaries and supplies the open month when the selected period covers it. The sensor omits the new `cost_history` series from Recorder writes.
 - The bundled cards consume Python amounts for each VAT basis, label external fallback and expose coverage and cutoffs. The VAT switch affects the specification only. No configuration migration or additional Lovelace resource is needed.
 
@@ -126,7 +139,7 @@ node --check custom_components/energy_insights/frontend/energy-insights-card.js
 node --test tests/test_card.mjs
 ```
 
-Local checks passed for 73 standalone Python tests, 64 HA tests and 16 card tests (128 existing and 25 new), plus compilation, JSON, JavaScript syntax and version synchronization. HA tests use real config entry storage in a temporary directory, with platform setup and scheduled reload mocked. Recorder statistics, prices and meter readings are synthetic. Reload tests use fresh Store instances. Card tests use simulated entity states and events.
+Local checks passed for 73 standalone Python tests, 87 HA tests and 16 card tests (159 existing and 17 new), plus compilation, JSON, JavaScript syntax and version synchronization. HA tests use real config entry storage in a temporary directory, with platform setup and scheduled reload mocked. Recorder statistics, prices and meter readings are synthetic. Reload tests use fresh Store instances. Card tests use simulated entity states and events.
 
 The separate browser job runs `python tests/browser/check_layout.py <screenshot-directory>` with Playwright and local Chrome or Chromium. It exercises 300, 360, 400, 450, 480, 500, 520, 600 and 880 px in light and dark themes for all four modes. It retains 72 baseline and 36 advanced combinations covering both languages, themes and all nine widths. Advanced fixtures also exercise the two VAT labels. It checks sizing, four visible months from 480 px, 18-month scrolling, independent offsets after a sensor refresh, keyboard interaction and open sections. The CI artifact `card-screenshots` contains 500 px examples from synthetic states and mock icons. This dependency is for tests only.
 

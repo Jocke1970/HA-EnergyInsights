@@ -1,6 +1,6 @@
 # Roadmap — full electricity cost engine
 
-The maintainer verified compatibility, contract data, archive diagnostics and retail prefill on HACS b7. The external price selector blocked financial verification. The first live monthly write is pending. The b4 UI remains frozen.
+HACS b8 passed the live configuration checks. The contracts are complete. Historical prices and a separate gap in metered energy still need verification on the Raspberry Pi. The first live monthly write is pending. The b4 UI remains frozen.
 
 ## Scope and principles
 
@@ -93,11 +93,22 @@ Released through HACS at `7dc496c`. See [b7 runtime verification](HANDOFF.md#b7-
 
 ### b8 — Price Entity Selector & Configuration Fixes
 
-Development on `dev` only. Separate approval is required for a HACS release.
+Released through HACS at `debf1f7`. See [b8 runtime verification](HANDOFF.md#b8-runtime-verification).
 
 - [x] Reproduce the empty price picker in the HA frontend filter and omit the empty device class constraint. Cover active registered and state-only sensors, new terms, corrections, prefill and independent sensor VAT.
 - [x] Address raw field names and outdated VAT and new-date guidance. Load Swedish and English translations for the actual form steps, including distinct correction instructions.
-- [ ] Repeat [the live picker and translation checks](HANDOFF.md#b8-configuration-fixes) on an approved build. Finish the open financial, persistence, Pi performance and monthly close checks above.
+- [x] Verify sensor selection, translations, contract correction and independent VAT in live HA.
+- [ ] Finish the open financial, persistence, Pi performance and monthly close checks above.
+
+### b9 — Historical Price Recovery & Source Normalization
+
+Develop on `dev` only. Publication requires separate approval.
+
+- [x] Reproduce the b8 Recorder-only path. Check the custom Nord Pool service and sensor code, year type, units, VAT, source matching and cache compatibility.
+- [x] Recover missing area prices for completed local days and elapsed intervals. Reuse compatible ledger data, bound service calls and fall back to Recorder. Keep individually weighted spot separate.
+- [x] Report price coverage, rejected inputs, cache hits and missing time ranges. Keep energy gaps independent and preserve prior revisions.
+- [x] Test the anonymized November and December benchmarks, partial intervals, DST, year rollover, outages, restart and VAT.
+- [ ] Verify [recovery diagnostics](COST_ENGINE.md#historical-price-recovery) with the actual sensor and services. Locate the missing energy intervals and reconcile against Recorder. Check restart, prior revisions, archive state and Pi load. Keep the first monthly close and all earlier outstanding checks open.
 
 ### Stable — after verification
 - [ ] Obtain maintainer approval after runtime, persistence, performance, billing and migration checks.
@@ -108,7 +119,7 @@ Develop on dev; CI before promotion to beta; install only HACS prereleases for r
 
 ## Reference installation — open inputs
 
-- Retail terms were saved in b6. Verify the corrected sensor and its VAT basis against the actual source. Keep private contract amounts outside Git.
+- Retail terms were completed in b8. Compare normalized prices with the actual sensor and billing evidence. Keep private contract amounts outside Git.
 - Verify the saved grid, subscription and demand terms against provider documentation.
 - Verify tenant allocation privately. No separate pool measurement or deduction is available.
 - Meter boundary: rented branch including pool, not whole property.

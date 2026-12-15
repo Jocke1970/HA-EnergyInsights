@@ -29,7 +29,8 @@ from .cost_intervals import (
     recorder_intervals,
 )
 from .dashboard import archived_months, month_summary
-from .tariffs import area_sources, compatible_price
+from .price_recovery import PriceRecovery
+from .tariffs import RAW_ORIGINS, area_sources, compatible_price
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -73,6 +74,19 @@ def _cached(cache, day, tz, until, history):
     return {}
 
 
+def _previous(records, day, revisions, meter, tz):
+    previous = records.get(_key(day, revisions))
+    revision = revisions.get(day.isoformat()[:7], 0)
+    if not previous and revision:
+        for index in reversed(range(revision)):
+            previous = records.get(f"{day.isoformat()}@{index}")
+            if previous:
+                break
+    if previous and previous["meter"] == meter and previous["timezone"] == str(tz):
+        return previous
+    return None
+
+
 def _calculate(
     history,
     records,
@@ -85,7 +99,7 @@ def _calculate(
     units,
     fine,
     hours,
-    cache,
+    recovered,
     fingerprint,
     corrected_grids,
 ):
@@ -110,16 +124,7 @@ def _calculate(
     for day in dates:
         key = _key(day, revisions)
         old = records.get(key)
-        previous = old
-        revision = revisions.get(day.isoformat()[:7], 0)
-        if not old and revision:
-            # Several monthly inputs may arrive before the period is opened.
-            for index in reversed(range(revision)):
-                previous = records.get(f"{day.isoformat()}@{index}")
-                if previous:
-                    break
-        if previous and (previous["meter"] != meter or previous["timezone"] != str(tz)):
-            previous = None
+        previous = _previous(records, day, revisions, meter, tz)
         readings = by_day[day]
         usage = readings.pop(meter, ())
         row = calculate_day(
@@ -130,7 +135,7 @@ def _calculate(
             readings,
             until=until,
             saved=previous,
-            cached_areas=_cached(cache, day, tz, until, history),
+            cached_areas=recovered[day],
             # b6 did not persist a profile, but its dates were immutable.
             unchanged_legacy_grid=bool(
                 previous and previous["versions"].get("grid") not in corrected_grids
@@ -146,6 +151,15 @@ def _calculate(
             if not row["spot"] and price_factor(units.get(retail.price_entity)) is None:
                 row["issues"].append("price_unit")
             row["versions"]["spot_source"] = retail.price_entity
+        for source, fact in row.get("areas", {}).items():
+            if (
+                not fact.get("origin")
+                and fact["seconds"]
+                and "input_unit" not in fact
+                and source in units
+                and fact is not (previous or {}).get("areas", {}).get(source)
+            ):
+                row["areas"][source] = dict(fact, input_unit=units[source])
         if row.get("average_source"):
             source = row["average_source"]
             if (
@@ -168,7 +182,14 @@ def _calculate(
         row["meter"] = meter
         row["timezone"] = str(tz)
         row["finalized"] = day < today.replace(day=1) and _complete(row)
-        if row["closed"] and row != old and row["energy_seconds"]:
+        # A complete price can outlive a missing energy reading. Keep it
+        # without replacing a better metered day with a worse one.
+        if (
+            row["closed"]
+            and row != old
+            and (row["energy_seconds"] or recovered[day])
+            and (not old or old["energy_seconds"] <= row["energy_seconds"])
+        ):
             updates[key] = row
         results.append(row)
     return results, updates
@@ -189,6 +210,8 @@ class CostHistory:
             serialize_in_event_loop=False,
         )
         self.price_cache = (None, {})
+        self.recovery = PriceRecovery(hass)
+        self.diagnostics = None
         self.records = None
         self.last_month = None
         self.last_capture = None
@@ -229,13 +252,60 @@ class CostHistory:
             for key in sources
         }
 
-    async def _read(self, history, dates, meter, until, tz):
+    async def _recover(self, history, dates, revisions, meter, until, tz, today):
+        """Choose at most one complete integral per area and local date."""
+        recovered = {}
+        for day in dates:
+            facts = recovered[day] = {}
+            start, end = bounds(day, tz)
+            previous = _previous(self.records, day, revisions, meter, tz)
+            saved = (previous or {}).get("areas", {})
+            legacy = _cached(self.price_cache, day, tz, until, history)
+            for source in area_sources(history, day):
+                prior = saved.get(source)
+                if (
+                    prior
+                    # A new revision may have better evidence than Recorder.
+                    and (prior.get("origin") or _key(day, revisions) in self.records)
+                    and end <= until
+                    and prior.get("seconds") == end - start
+                    and prior.get("start", start) == start
+                    and compatible_price(history, day, source, prior)
+                    and self._valid_service_fact(history, day, tz, source, prior)
+                ):
+                    facts[source] = prior
+                    self.recovery.hits["ledger"] += 1
+                elif source in legacy:
+                    facts[source] = legacy[source]
+                    self.recovery.hits["extrema"] += 1
+                else:
+                    if (
+                        source == self.price_cache[0]
+                        and day.isoformat() in self.price_cache[1]
+                    ):
+                        self.recovery.rejected["incompatible_extrema"] += 1
+                    if fact := await self.recovery.integral(
+                        source, day, tz, until, today
+                    ):
+                        facts[source] = fact
+        return recovered
+
+    def _valid_service_fact(self, history, day, tz, source, fact):
+        if fact.get("origin") not in RAW_ORIGINS:
+            return True
+        start, stop = bounds(day, tz)
+        area = self.recovery.area(source)
+        return (
+            (area is None or area == fact.get("area"))
+            and fact.get("start") == start
+            and fact.get("seconds") == stop - start
+            and compatible_price(history, day, source, fact)
+        )
+
+    async def _read(self, history, dates, meter, until, tz, recovered):
         sources = {meter}
         for day in dates:
-            sources.update(
-                area_sources(history, day)
-                - _cached(self.price_cache, day, tz, until, history).keys()
-            )
+            sources.update(area_sources(history, day) - recovered[day].keys())
             contract = active_on(history.retail, day)
             if (
                 contract
@@ -277,6 +347,8 @@ class CostHistory:
 
     async def async_period(self, start, end, now):
         """Use completed five-minute buckets, allowing Recorder one bucket to flush."""
+        self.recovery.reset()
+        self.diagnostics = None
         try:
             return await self._period(start, end, now)
         except Exception:
@@ -346,15 +418,30 @@ class CostHistory:
             day
             for day in dates
             if not (row := self.records.get(_key(day, revisions)))
-            or (not row["finalized"] and row.get("cache_key") != fingerprint)
+            or (
+                not row["finalized"]
+                and (
+                    row.get("cache_key") != fingerprint
+                    or any(
+                        not self._valid_service_fact(history, day, tz, source, fact)
+                        for source, fact in row.get("areas", {}).items()
+                    )
+                )
+            )
         ]
         # Skip identical refreshes of an open five-minute bucket. A gap
         # remains retryable, and a new cutoff or revision invalidates it.
         bucket = (first, cutoff, fingerprint, tuple(sorted(revisions.items())))
         if pending == [today] and self._last_bucket and self._last_bucket[0] == bucket:
             current = {today: self._last_bucket[1]}
+            self.recovery.hits["open_bucket"] += 1
         elif pending:
-            units, fine, hours = await self._read(history, pending, meter, cutoff, tz)
+            recovered = await self._recover(
+                history, pending, revisions, meter, cutoff, tz, today
+            )
+            units, fine, hours = await self._read(
+                history, pending, meter, cutoff, tz, recovered
+            )
             rows, updates = await self.hass.async_add_executor_job(
                 _calculate,
                 history,
@@ -368,7 +455,7 @@ class CostHistory:
                 units,
                 fine,
                 hours,
-                self.price_cache,
+                recovered,
                 fingerprint,
                 {
                     edit["previous"]["effective_from"]
@@ -418,6 +505,14 @@ class CostHistory:
             self._current = month_summary(
                 month_key, selected[-last.day :], last.day, cutoff - month_start
             )
+        for day in dates:
+            if (
+                day >= first
+                and day not in current
+                and (cached := self.records[_key(day, revisions)].get("areas"))
+            ):
+                self.recovery.hits["ledger"] += len(cached)
+        self.diagnostics = self.recovery.diagnostics(selected, tz)
         result["as_of"] = datetime.fromtimestamp(cutoff, tz).isoformat()
         result["finalized_days"] = sum(row["finalized"] for row in selected)
         result["revisions"] = {

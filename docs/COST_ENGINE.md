@@ -1,4 +1,4 @@
-# Electricity costs in 2026.12.0b7
+# Electricity costs in 2026.12.0b9
 
 ## Enabling the calculation
 
@@ -16,7 +16,8 @@ Select **Add contract terms** during setup or **Add new contract version** in Re
 
 | Input | VAT basis |
 | --- | --- |
-| Meter-weighted spot and time-weighted area prices | Retail `price_vat_basis` for the external sensor |
+| Recorder spot readings and legacy sensor-basis area prices | Retail `price_vat_basis` for the external sensor |
+| Raw Nord Pool daily and interval service prices | Excluding VAT, independent of the sensor setting |
 | Fixed prices, markup or discount, dated or monthly variable fees, retail subscriptions | Retail `vat_basis` |
 | Preliminary and invoiced energy prices, including an override of the automatic monthly model | Retail `vat_basis` |
 | Grid tariff and grid subscription | Grid `vat_basis` |
@@ -32,14 +33,14 @@ For example, consider 10 billed kWh, a gross sensor rate of 1.25 SEK/kWh, a net 
 ### Complete or correct a saved date
 
 1. Open **Reconfigure**. Leave **Add new contract version** and **Recalculate an archived month** empty. Choose **Complete or correct an existing contract version** for supply, grid, billing, tax or monthly inputs.
-2. Select the saved start date. The pencil marks the version under correction. The date is locked. Review the prefilled values, including any explicit zeros and No settings.
+2. Select the saved start date. The correction form shows the saved effective date. The date is locked. Review the prefilled values, including any explicit zeros and No settings.
 3. For a missing spot source, choose its sensor and the sensor VAT basis. Leave other rates and allocations intact. A new effective date belongs under **Add new contract version**.
 4. Review the listed months and confirm. Cancelling beforehand leaves the entry and calculations intact. A changed month list needs renewed confirmation. A concurrent entry change requires a fresh flow.
 5. Open the affected periods to rebuild from available data. Earlier calculations remain stored. A new revision may be incomplete while evidence is missing. This operation never updates legacy costs or the CSV archive.
 
 ## Automatic monthly average spot price
 
-Select `monthly_average_spot` and a clean Nord Pool area sensor. Check whether it includes VAT. Remove any embedded supplier fee before using a separate fee. The sensor must have usable historical data. No supplier credential or monthly invoice entry is required.
+Select `monthly_average_spot` and a clean Nord Pool area sensor. Check whether it includes VAT. Remove any embedded supplier fee before using a separate fee. Historical coverage can come from saved facts, the custom integration’s services and Recorder. No supplier credential or monthly invoice entry is required.
 
 | Model | Energy charge before separate fees |
 | --- | --- |
@@ -52,7 +53,32 @@ For example, two equal intervals at −1 and 3 SEK/kWh give an area rate of 1. W
 
 Each source uses the full local calendar month through the Recorder cutoff, including periods with no consumption. UTC durations handle 15-minute and hourly prices and both clock changes. No future intervals enter the amount. A year is settled month by month. Changing contracts changes which billed kWh use each price. A missing price interval blocks the automatic total. The card can still show the independent legacy fallback.
 
-The existing Nord Pool service fetch can supply a daily sum of price × seconds for the matching sensor. It requires a complete local day of non-overlapping SEK deliveries. Older extrema alone cannot supply an average. Recorder supplies the remaining days and elapsed current day. No additional supplier calls are scheduled. The ledger retains source, coverage and unrounded daily facts. Matching complete days are reused after restart. An open five-minute bucket stays in memory. Incomplete readings remain retryable.
+### Historical price recovery
+
+Only `monthly_average_spot` uses this recovery path. It reads the selected retail entity. A linked registry entry must belong to Nord Pool and agree with the state about the area. A state-only sensor needs Nord Pool attributes including `raw_today` and an explicit region. Supported service recovery covers SE1–SE4 in SEK with local day boundaries matching Europe/Stockholm. Incompatible currency, unit, platform, area or extra costs prevent service use. The adapter never derives the region or VAT from an entity name or price level.
+
+1. Reuse compatible complete local days from the revisioned ledger or matching extrema cache. High and low records alone cannot establish an average.
+2. For missing **closed days**, request `nordpool.daily` with `{"currency":"SEK","area":"SE3","year":"2026"}` for the applicable area and year. Match the exact date in both delivery fields and read `multiAreaDailyAggregates[].averagePerArea[area]`. Multiply by the actual elapsed seconds of that local day. A 23-hour or 25-hour day has the corresponding weight. Future dates and the monthly array never enter the calculation.
+3. For an **open day**, request `nordpool.hourly` with `{"currency":"SEK","area":"SE3","date":"2026-12-01"}` for the applicable date. Use timestamped `multiAreaEntries[].entryPerArea[area]`. Require non-overlapping 15- or 60-minute deliveries covering the elapsed period. Clip the last interval to the Recorder cutoff, which reserves one completed five-minute bucket for flushing.
+4. On failure, use Recorder for the affected sensor and day. A partial service reply cannot be added to overlapping Recorder intervals. Any outstanding gap in the required area price series blocks the automatic total. Consumption-weighted spot continues to require matching interval evidence.
+
+The adapter groups calls by service, area and year or date. It keeps up to 12 responses in memory for one hour, invalidates them on local date change, limits each call to eight seconds and backs off for 15 minutes on service errors or invalid response envelopes. Missing dates in a valid annual reply use Recorder while that reply is cached. Completed facts persist in the existing CE Store. Open-day intervals stay in memory. Previous calculation revisions remain available.
+
+#### Source verification and VAT
+
+The custom integration's [service handlers](https://github.com/custom-components/nordpool/blob/1eaa2490943bb41a2e322e9349ba2d7c6746a94b/custom_components/nordpool/services.py) require a string year. Its [API client](https://github.com/custom-components/nordpool/blob/1eaa2490943bb41a2e322e9349ba2d7c6746a94b/custom_components/nordpool/aio_price.py#L282-L300) returns raw DayAhead responses for these calls. The [sensor](https://github.com/custom-components/nordpool/blob/1eaa2490943bb41a2e322e9349ba2d7c6746a94b/custom_components/nordpool/sensor.py#L268-L305) separately converts units, applies VAT and rounds using [the configured factors](https://github.com/custom-components/nordpool/blob/1eaa2490943bb41a2e322e9349ba2d7c6746a94b/custom_components/nordpool/const.py#L102-L117). The installed custom integration revision has not been independently identified.
+
+Raw SEK/MWh divided by 1000 gives net SEK/kWh. An explicit contradictory unit or VAT flag rejects the reply. The December 15 reference of 1490.04 gives 1.49004 net and 1.86255 gross. Averaging rounded gross sensor readings yielded 1.8627083333. The engine retains Decimal precision and applies the sensor VAT divisor only to sensor-basis evidence. VAT on the net bill is added once.
+
+Synthetic fixtures reproduce the November 30-day mean of 1.8513273333 SEK/kWh (1.85133 rounded), 1.8400207143 for December 1–14 and 1.4095989583 over 96 intervals on December 1 (1.40960 rounded). At 274.13 kWh with net per-kWh charges of 0.07, 0.0445, 0.356 and 0.36, zero fixed charges and 25% VAT, the November example totals 918.96 SEK. These are regression checks. Actual bill reconciliation remains open.
+
+#### Reading the diagnostics
+
+In Developer Tools → States inspect `price_recovery` on the statistics sensor alongside `calculated_cost`. HA excludes the detailed attribute from Recorder writes.
+
+- `sources` groups covered seconds, expected seconds, percentages, missing periods, areas, Recorder units and configured sensor VAT by retail sensor. Origins include `nordpool_daily`, `nordpool_hourly`, `recorder` and the older `nordpool` integral.
+- `calls`, `cache_hits` and `rejected` describe the latest refresh. Reasons distinguish timeouts, missing dates, incompatible settings, overlapping intervals and other invalid responses. `service_input`, `service_divisor` and `output` describe normalization.
+- `energy_gaps` lists meter gaps independently. Gap lists show a count and the first 20 contiguous periods, using local timestamps with offsets and exclusive ends. A missing cumulative reading can break both adjacent increments. Coverage excludes the union of missing energy and price periods. A complete area mean may be visible while energy is incomplete and the total remains unavailable.
 
 ## Variable retail fees and optional invoices
 
@@ -180,6 +206,6 @@ The retail field `price_vat_basis` is optional. No migration runs at startup. On
 
 A correction covers each elapsed local month from the selected date through the day before the next version, including partial months. An amount-only change to manual tax stops at year-end. Monthly inputs normally affect just that month. For last-known fees the engine compares the old and new selected fee, date and source at each later month boundary. A replacement halfway through a month leaves the earlier days affected. A new retail snapshot prevents further carry. Future days use the corrected schedule when they occur.
 
-The engine can reuse raw Recorder price evidence for the same source and normalize it under the corrected VAT selection. It recomputes the weighted cost or monthly divisor from the active terms. With an explicit sensor basis, a conflicting or unlabelled Nord Pool service integral requires a Recorder fallback. Missing compatible evidence leaves a gap. A change to the grid window, season or peak selection invalidates incompatible daily facts, even on the same effective date.
+The engine can reuse raw Recorder price evidence for the same source and normalize it under the corrected VAT selection. It recomputes the weighted cost or monthly divisor from the active terms. An incompatible legacy sensor-basis integral can be replaced by validated net service evidence or Recorder. Missing compatible evidence leaves a gap. A change to the grid window, season or peak selection invalidates incompatible daily facts, even on the same effective date.
 
 For a separate manual recalculation without changing a saved version, choose **Recalculate an archived month** and any date in that month. Select that period to calculate from retained data. Backdated new terms do not silently replace finalized costs.

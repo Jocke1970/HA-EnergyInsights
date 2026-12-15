@@ -126,3 +126,18 @@ def match_spot(energy, prices):
             estimated |= price.estimated or overlap != use.end - use.start
             pos += 1
     return cost, covered, estimated
+
+
+def gaps(items, start, end):
+    """Missing half-open ranges within sorted, non-overlapping UTC intervals."""
+    result = []
+    cursor = start
+    for item in items:
+        if item.start > cursor:
+            result.append([cursor, min(item.start, end)])
+        cursor = max(cursor, item.end)
+        if cursor >= end:
+            break
+    if cursor < end:
+        result.append([cursor, end])
+    return result

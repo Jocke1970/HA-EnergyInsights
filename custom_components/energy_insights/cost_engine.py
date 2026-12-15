@@ -5,7 +5,7 @@ from datetime import date, datetime, timedelta
 from decimal import ROUND_HALF_UP, Decimal
 
 from .contracts import BillingMode, PriceModel, VariableMode, VatBasis, active_on
-from .cost_intervals import Interval, match_spot, ordered
+from .cost_intervals import Interval, gaps, match_spot, ordered
 from .energy_tax import tax_rate
 from .tariffs import (
     area_sources,
@@ -311,6 +311,8 @@ def calculate_day(
     base = rate(grid, "transfer_sek_kwh", "grid")
     amounts["transfer"] = product(billed, base)
     extra = {}
+    if covered != end - start:
+        extra["energy_gaps"] = gaps(energy, start, end)
     demand = bool(
         grid
         and grid.demand_charge_applies
@@ -417,8 +419,7 @@ def calculate_day(
     supply = None
     spot = None
     rate_status = None
-    # Integrals are in native sensor VAT terms. Rebind the divisor for
-    # every revision, including when retained Recorder evidence is used.
+    # Raw service facts are net. Recorder facts retain the sensor's VAT basis.
     for source in area_sources(history, day):
         integral = (cached_areas or {}).get(source)
         if not integral or not compatible_price(history, day, source, integral):
@@ -426,6 +427,7 @@ def calculate_day(
         prior = (saved or {}).get("areas", {}).get(source)
         if (
             prior
+            and (cached_areas is None or not prior.get("origin"))
             and compatible_price(history, day, source, prior)
             and prior["seconds"] == end - start
             and integral["seconds"] < end - start
@@ -633,7 +635,12 @@ def summarize(days, *, full_month_fixed=None, forecast_days=None):
         "issues": issues,
         "estimates": estimates,
         "area_price_sources": sorted(
-            {r["average_origin"] for r in days if r.get("average_origin")}
+            {
+                fact.get("origin", "recorder")
+                for r in days
+                for fact in r.get("areas", {}).values()
+                if fact.get("seconds")
+            }
         ),
         "monthly_average_net_sek_kwh": {
             k: _amount(v, "0.000001") for k, v in means.items()

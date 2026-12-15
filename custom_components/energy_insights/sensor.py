@@ -42,7 +42,7 @@ class EnergyInsightsStatisticsSensor(
     """Expose calculated statistics for the selected period."""
 
     # Keep persistent history and archive diagnostics out of Recorder.
-    _unrecorded_attributes = frozenset({"cost_history", "archive"})
+    _unrecorded_attributes = frozenset({"cost_history", "archive", "price_recovery"})
     _attr_has_entity_name = True
     _attr_translation_key = "statistics"
     _attr_icon = "mdi:chart-box-outline"
@@ -92,6 +92,7 @@ class EnergyInsightsStatisticsSensor(
                 if data.calculated_cost is not None
                 else {}
             ),
+            **({"price_recovery": data.price_recovery} if data.price_recovery else {}),
             **({"cost_history": data.cost_history} if data.cost_history is not None else {}),
             **({"agreement": data.agreement} if data.agreement else {}),
             "current_month": data.current_month,
