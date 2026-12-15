@@ -1,6 +1,6 @@
 # Roadmap — full electricity cost engine
 
-HACS b8 passed the live configuration checks. The contracts are complete. Historical prices and a separate gap in metered energy still need verification on the Raspberry Pi. The first live monthly write is pending. The b4 UI remains frozen.
+HACS b9 passed the live price recovery checks for the current December period. Energy coverage is 99.95% with one ten-minute gap across midnight. The first live monthly write is pending. b10 retains the b4 layout and expanders.
 
 ## Scope and principles
 
@@ -102,13 +102,22 @@ Released through HACS at `debf1f7`. See [b8 runtime verification](HANDOFF.md#b8-
 
 ### b9 — Historical Price Recovery & Source Normalization
 
-Develop on `dev` only. Publication requires separate approval.
+Released through HACS at `46bc236`. See [b9 runtime verification](HANDOFF.md#b9-runtime-verification).
 
 - [x] Reproduce the b8 Recorder-only path. Check the custom Nord Pool service and sensor code, year type, units, VAT, source matching and cache compatibility.
 - [x] Recover missing area prices for completed local days and elapsed intervals. Reuse compatible ledger data, bound service calls and fall back to Recorder. Keep individually weighted spot separate.
 - [x] Report price coverage, rejected inputs, cache hits and missing time ranges. Keep energy gaps independent and preserve prior revisions.
 - [x] Test the anonymized November and December benchmarks, partial intervals, DST, year rollover, outages, restart and VAT.
-- [ ] Verify [recovery diagnostics](COST_ENGINE.md#historical-price-recovery) with the actual sensor and services. Locate the missing energy intervals and reconcile against Recorder. Check restart, prior revisions, archive state and Pi load. Keep the first monthly close and all earlier outstanding checks open.
+- [x] Verify [recovery diagnostics](COST_ENGINE.md#historical-price-recovery) on the live December period. Price coverage reached 100% with two calls. Verify retained agreements, VAT and active archiving.
+- [ ] Check November, restart, prior revisions and Pi load. Keep the first monthly close and all earlier outstanding checks open.
+
+### b10 — Energy Gap Recovery & UI Diagnostics
+
+- [x] Reproduce the reported December 9–10 midnight gap with synthetic data and verify the hourly fallback without double counting.
+- [x] Verify cumulative sums against meter states and reset markers before day splitting. Conserve kWh and identify estimated timing. Block ambiguous month, tariff, spot and demand allocations.
+- [x] Reproduce November rollover coverage of 3.33% with one stored day. Test selection, revision retention and restart.
+- [x] Separate Recorder, price, energy and CE diagnostics in both languages. Add the supported local integration icon and test 72 additional browser combinations.
+- [ ] Compare live statistics with the [read-only command](COST_ENGINE.md#read-only-recorder-check). Verify December and November, persistence, icon and diagnostics on an approved beta. Keep Pi load, billing and all earlier outstanding checks open.
 
 ### Stable — after verification
 - [ ] Obtain maintainer approval after runtime, persistence, performance, billing and migration checks.

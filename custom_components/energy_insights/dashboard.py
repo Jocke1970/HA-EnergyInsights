@@ -39,6 +39,8 @@ def month_summary(month, rows, expected_days, seconds):
         return {
             "month": month,
             "status": "incomplete",
+            "stored_days": len(rows),
+            "expected_days": expected_days,
             "energy_coverage_percent": round(
                 100 * sum(r["energy_seconds"] for r in rows) / seconds, 2
             ),

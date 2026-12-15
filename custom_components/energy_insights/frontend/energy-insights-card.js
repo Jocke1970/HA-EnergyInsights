@@ -1,4 +1,4 @@
-const ENERGY_INSIGHTS_CARD_VERSION = "2026.12.0b9";
+const ENERGY_INSIGHTS_CARD_VERSION = "2026.12.0b10";
 
 // A dashboard may still use the old IDs after a registry migration, or vice versa.
 const ENERGY_INSIGHTS_ALIASES = {
@@ -26,6 +26,9 @@ const EI_LABELS = {
   fixed: ["Fast pris", "Fixed price"],
   monthly_average_spot: ["Automatiskt månadsmedelspotpris", "Automatic monthly average spot price"],
   recorder: ["Recorder", "Recorder"],
+  nordpool_daily: ["Nord Pool dygn", "Nord Pool daily"],
+  nordpool_hourly: ["Nord Pool intervall", "Nord Pool hourly"],
+  recorder_sum_delta: ["Differens i Recorder-summa", "Recorder sum difference"],
   nordpool: ["Nord Pool", "Nord Pool"],
   automatic: ["Tidsvägt områdespris", "Time-weighted area price"],
   variable_cost: ["Rörlig elhandelskostnad", "Variable retail fee"],
@@ -457,7 +460,8 @@ class EnergyInsightsCard extends EnergyInsightsElement {
   _qualityList(label, entries) {
     if (!entries.length) return "";
     return '<div class="quality-list"><b>' + this._escape(label) + '</b><ul>' +
-      entries.map(([group, value]) => '<li><span>' + this._escape(group) + '</span><span>' +
+      entries.map(([group, value, title]) => '<li><span' +
+        (title ? ' title="' + this._escape(title) + '"' : '') + '>' + this._escape(group) + '</span><span>' +
         this._escape(value) + '</span></li>').join("") + '</ul></div>';
   }
 
@@ -491,6 +495,70 @@ class EnergyInsightsCard extends EnergyInsightsElement {
         " · " + this._unit(rate, "kr/kWh", 4) + this._t(" exkl. moms", " excl. VAT")];
     }
     return [this._label(key), value || "–"];
+  }
+
+  _incompleteReason(ce) {
+    const reasons = Array.isArray(ce.issues) ? ce.issues.map(code => this._label(code)) : [];
+    if (ce.missing?.length) reasons.push(this._t("Saknade avtalsuppgifter", "Missing contract terms"));
+    if (ce.history_error) reasons.push(this._label("cost_history_unavailable"));
+    if (reasons.length) return "Cost Engine · " + [...new Set(reasons)].join(" · ");
+    if (Array.isArray(ce.missing)) return "Cost Engine · " + this._label("incomplete");
+    // Older versions did not report separate reasons.
+    return this._t("Cost Engine saknar avtalsuppgifter eller beräkningsunderlag.",
+      "Cost Engine needs contract details or measurement data.");
+  }
+
+  _recovery(info) {
+    if (!info) return "";
+    const t = this._t.bind(this);
+    const entries = [];
+    const format = new Intl.DateTimeFormat(this._locale, {
+      timeZone: this._hass.config?.time_zone, day: "numeric", month: "short",
+      hour: "2-digit", minute: "2-digit", hourCycle: "h23",
+    });
+    const periods = (label, gaps, id) => {
+      if (!Array.isArray(gaps?.periods)) return;
+      const times = [];
+      for (const pair of gaps.periods.slice(0, 3)) {
+        const a = this._date(pair?.[0]), b = this._date(pair?.[1]);
+        if (a && b && a < b) times.push(format.formatRange(a, b));
+      }
+      if (times.length) {
+        if (gaps.count > times.length) times.push("+" + (gaps.count - times.length));
+        entries.push([label, times.join(" · "), id]);
+      }
+    };
+    const price = t("Pristäckning", "Price coverage");
+    const gap = t("Prisluckor", "Price gaps");
+    for (const [id, source] of Object.entries(info.sources || {})) {
+      const area = this._areaLabel(source);
+      if (this._valid(source.price_coverage_percent)) {
+        entries.push([price + " · " + area, this._unit(source.price_coverage_percent, "%"), id]);
+      }
+      for (const [name, percent] of Object.entries(source.coverage_percent || {})) {
+        entries.push([this._label(name), this._unit(percent, "%"), id]);
+      }
+      periods(gap + " · " + area, source.missing, id);
+    }
+    if (this._valid(info.spot_coverage_percent)) {
+      entries.push([price + " · " + this._label("spot"), this._unit(info.spot_coverage_percent, "%")]);
+      periods(gap, info.spot_gaps);
+    }
+    periods(t("Energiluckor", "Energy gaps"), info.energy_gaps);
+    const restored = info.energy_recovery;
+    if (restored?.count) {
+      entries.push([t("Återställd energi", "Recovered energy"), this._unit(restored.recovered_kwh, "kWh", 6)]);
+      const methods = new Set(restored.periods.map(p => this._label(p.method)));
+      entries.push([[...methods].join(" · "), t("Uppskattad tidsfördelning", "Estimated timing")]);
+      periods(t("Återställda intervall", "Recovered intervals"), {
+        count: restored.count, periods: restored.periods.map(p => [p.start, p.end]),
+      });
+    }
+    return this._qualityList(t("Mät- och prisdata", "Meter and price data"), entries);
+  }
+
+  _areaLabel(source) {
+    return source?.areas?.join(" / ") || source?.requested_area || this._t("Områdespris", "Area price");
   }
 
   _quality(attrs, ce, usable, energy) {
@@ -531,11 +599,16 @@ class EnergyInsightsCard extends EnergyInsightsElement {
         this._row(t("Debiterad energi", "Billed energy"), this._unit(ce.billed_kwh, "kWh", 3)) +
         this._row(t("Energitäckning", "Energy coverage"), this._unit(ce.energy_coverage_percent, "%")) +
         this._row(t("Kostnadstäckning", "Cost coverage"), this._unit(ce.coverage_percent, "%")) +
+        this._recovery(attrs.price_recovery) +
         list(this._label("monthly"), ce.monthly_rate_status) +
         list(t("Områdets prisdata", "Area price data"), ce.area_price_sources) +
         list(this._label("variable_cost"), ce.variable_cost_sources) +
         this._qualityList(t("Områdespris exkl. moms", "Area price excl. VAT"),
-          Object.entries(ce.monthly_average_net_sek_kwh || {}).map(([key, rate]) => [key, this._unit(rate, "kr/kWh", 4)])) +
+          Object.entries(ce.monthly_average_net_sek_kwh || {}).map(([key, rate]) => {
+            const [month, id] = key.split(":");
+            const area = this._areaLabel(attrs.price_recovery?.sources?.[id]);
+            return [month + " · " + area, this._unit(rate, "kr/kWh", 4), id];
+          })) +
         this._qualityList(t("Debiteringseffekt", "Billing demand"),
           Object.entries(ce.demand_kw || {}).map(([key, kw]) => [key, this._unit(kw, "kW", 3)])) +
         this._missing(ce.missing) +
@@ -744,7 +817,7 @@ class EnergyInsightsCard extends EnergyInsightsElement {
           "</div>" +
           '<div class="status ' + (recorderOk ? "ok" : "error-state") + '">' +
             '<span class="dot"></span>' +
-            '<span>' + (recorderOk ? "Data OK" : this._label(attrs.recorder_status || "waiting")) + "</span>" +
+            '<span>' + (recorderOk ? "Recorder OK" : this._label(attrs.recorder_status || "waiting")) + "</span>" +
           "</div>" +
         "</header>" +
 
@@ -798,8 +871,7 @@ class EnergyInsightsCard extends EnergyInsightsElement {
         "</section>" +
         (usable ? this._split(ce.breakdown?.gross) : ce ?
           '<div class="notice"><ha-icon icon="mdi:information-outline"></ha-icon>' +
-            this._t("Cost Engine saknar avtalsuppgifter eller beräkningsunderlag.",
-              "Cost Engine needs contract details or measurement data.") + '</div>' : "") +
+            this._escape(this._incompleteReason(ce)) + '</div>' : "") +
         this._costAccordion(ce, usable) +
         this._statsAccordion(attrs) +
         this._priceAccordion(attrs) +
@@ -1170,6 +1242,8 @@ class EnergyInsightsHistoryCard extends EnergyInsightsElement {
       }).join("");
       const col = columns[i];
       const details = [this._fullMonth(month), mixed ? source(col) : "", differentCoverage ? coverage(col) : "",
+        kind === "cost" && ce?.expected_days ? ce.stored_days + "/" + ce.expected_days +
+          t(" sparade CE-dygn", " stored CE days") : "",
         ...points.map(p => kind === "energy" ? this._unit(p.value, unit, decimals)
           : labels[p.key] + " " + this._unit(p.value, unit, decimals))].filter(Boolean).join(" · ");
       let caption = lines[i].map((v, j) => text(v, x, 14 + j * 13, "value-label")).join("") +

@@ -51,7 +51,7 @@ const attrs = {
   peak_power_time:"2026-12-09 07:30",
 };
 let update=0;
-function render({width, dark, status, sections, count=4, language="sv", mixed=false, long=false, advanced=false, refresh=false}) {
+function render({width, dark, status, sections, count=4, language="sv", mixed=false, long=false, advanced=false, recovery=false, refresh=false}) {
   document.body.className = dark ? "dark" : "";
   card.style.width = width + "px";
   const incomplete = status === "incomplete";
@@ -88,6 +88,21 @@ function render({width, dark, status, sections, count=4, language="sv", mixed=fa
     ce.monthly_average_net_sek_kwh = {["2026-12:sensor." + "area_price_".repeat(7)]:-0.321};
     ce.estimates = ["monthly_average_spot","variable_carried","demand_pending"];
     ce.demand_kw = {"2026-12:2026-12-01":2.52};
+  }
+  if (recovery) {
+    ce.missing = [];
+    ce.issues = incomplete ? ["energy_gap"] : [];
+    ce.coverage_percent = ce.energy_coverage_percent = incomplete ? 99.95 : 100;
+    ce.measured_kwh = 110.73;
+    ce.monthly_average_net_sek_kwh = {["2026-12:sensor." + "area_price_".repeat(7)]:1.81974};
+    ce.area_price_sources = ["nordpool_daily", "nordpool_hourly"];
+    const start = "2026-12-09T23:55:00+01:00", end = "2026-12-10T00:05:00+01:00";
+    data.price_recovery = {
+      sources:{["sensor." + "area_price_".repeat(7)]:{
+        areas:["SE3"], price_coverage_percent:100, coverage_percent:{nordpool_daily:93.79,nordpool_hourly:6.21}}},
+      energy_gaps:incomplete ? {count:1,periods:[[start,end]]} : null,
+      energy_recovery:incomplete ? null : {count:1,recovered_kwh:"0.013",periods:[{start,end,method:"recorder_sum_delta"}]},
+    };
   }
   card.hass = {language,config:{time_zone:"Europe/Stockholm"},states:{
     "select.energy_insights_period":{state:data.period,attributes:{options:[data.period,"2026"]}},

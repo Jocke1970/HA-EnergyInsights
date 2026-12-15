@@ -478,6 +478,19 @@ def calculate_day(
         cost, matched, estimated, spot = _spot_cost(
             retail.price_entity, energy, prices, covered, measured, saved, reuse
         )
+        if retail.price_entity:
+            evidence = price_integral(prices.get(retail.price_entity, ()), start, end)
+            if (
+                saved
+                and spot
+                and spot is saved.get("spot")
+                and saved.get("spot_coverage")
+            ):
+                evidence = saved["spot_coverage"]
+            extra["spot_coverage"] = {
+                "seconds": evidence["seconds"],
+                "gaps": evidence.get("gaps", []),
+            }
         if matched != covered and share != 0:
             quality.add("price_gap")
         else:

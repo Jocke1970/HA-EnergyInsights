@@ -29,6 +29,7 @@ from .cost_intervals import (
     recorder_intervals,
 )
 from .dashboard import archived_months, month_summary
+from .energy_recovery import recover_energy
 from .price_recovery import PriceRecovery
 from .tariffs import RAW_ORIGINS, area_sources, compatible_price
 
@@ -105,6 +106,16 @@ def _calculate(
 ):
     """Run interval matching outside the event loop. Only persist closed days."""
     by_day = defaultdict(dict)
+    repairs = {}
+    saved = {day: _previous(records, day, revisions, meter, tz) for day in dates}
+    # Never displace a complete independent meter day with a split.
+    retry = [
+        day
+        for day, prior in saved.items()
+        if not prior
+        or prior.get("energy_recovery")
+        or prior["energy_seconds"] < prior["seconds"]
+    ]
     for source, unit in units.items():
         energy = source == meter
         if energy and unit not in EnergyConverter.VALID_UNITS:
@@ -116,6 +127,16 @@ def _calculate(
             hours.get(source, ()), 3600, energy=energy, price_unit=unit
         )
         items = preferred_intervals(short, long, bounds(dates[0], tz)[0], until)
+        if energy and retry:
+            items, repairs = recover_energy(
+                history,
+                retry,
+                tz,
+                until,
+                items,
+                fine.get(source, ()),
+                hours.get(source, ()),
+            )
         for item in items:
             day = datetime.fromtimestamp(item.start, tz).date()
             by_day[day].setdefault(source, []).append(item)
@@ -124,7 +145,11 @@ def _calculate(
     for day in dates:
         key = _key(day, revisions)
         old = records.get(key)
-        previous = _previous(records, day, revisions, meter, tz)
+        previous = saved[day]
+        # A previous estimated allocation is not independent daily evidence.
+        # Only the matching cached ledger can reuse it, never a new revision.
+        if previous and previous.get("energy_recovery"):
+            previous = None
         readings = by_day[day]
         usage = readings.pop(meter, ())
         row = calculate_day(
@@ -178,6 +203,10 @@ def _calculate(
             )
         ):
             row["cache_key"] = fingerprint
+        if repairs.get(day):
+            row["energy_recovery"] = repairs[day]
+            if not row.get("areas") and not row["issues"] and not row["missing"]:
+                row["cache_key"] = fingerprint
         row["versions"]["meter"] = meter
         row["meter"] = meter
         row["timezone"] = str(tz)
@@ -192,6 +221,21 @@ def _calculate(
         ):
             updates[key] = row
         results.append(row)
+    # A midnight allocation is a single fact. Keep both days retryable
+    # until the entire connected group is closed and safe to cache.
+    group = []
+    for day, row in zip(dates, results, strict=True):
+        if day not in repairs:
+            continue
+        group.append((day, row))
+        if any(note["end"] > bounds(day, tz)[1] for note in repairs[day]):
+            continue
+        if not all(part["closed"] and part.get("cache_key") for _, part in group):
+            for stamp, part in group:
+                part.pop("cache_key", None)
+                if not row["closed"]:
+                    updates.pop(_key(stamp, revisions), None)
+        group.clear()
     return results, updates
 
 
@@ -323,7 +367,7 @@ class CostHistory:
                 first - delta,
                 last,
                 period,
-                {"sum", "mean", "state", "min", "max"},
+                {"sum", "mean", "state", "last_reset", "min", "max"},
                 {"energy": "kWh"},
             )
 

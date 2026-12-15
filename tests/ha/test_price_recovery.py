@@ -364,6 +364,164 @@ class RecoveryTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(self.calls), 1)
         self.assertIsNotNone(restored["total_sek"])
 
+    async def test_midnight_meter_gap_with_full_area_prices(self):
+        """One missing boundary sum invalidates the increments on both sides."""
+        midnight = DEC.replace(day=10)
+        boundary = int(midnight.timestamp())
+        now = DEC.replace(day=15, hour=22, minute=20)
+        end = DEC.replace(day=31)
+        self.responses["daily"] = daily(DEC, [1819.74] * 14)
+        self.responses["hourly"] = hourly(DEC.replace(day=15), [1819.74] * 96)
+        restore_hour = False
+
+        async def read(sources, start, stop, period, *args):
+            step = 300 if period == "5minute" else 3600
+            # A synthetic meter gains 0.01 kWh every five minutes.
+            return {
+                METER: [
+                    {"start": t, "sum": 100 + (t + step - int(DEC.timestamp())) / 30000}
+                    for t in range(int(start.timestamp()), int(stop.timestamp()), step)
+                    if t + step != boundary or (restore_hour and step == 3600)
+                ]
+            }
+
+        self.ledger.statistics = read
+        result = await self.ledger.async_period(DEC, end, now)
+        diag = self.ledger.diagnostics
+        self.assertEqual(result["issues"], ["energy_gap"])
+        self.assertEqual(result["missing"], [])
+        self.assertEqual(result["energy_coverage_percent"], 99.95)
+        self.assertIsNone(result["total_sek"])
+        self.assertEqual(
+            diag["energy_gaps"]["periods"],
+            [["2026-12-09T23:55:00+01:00", "2026-12-10T00:05:00+01:00"]],
+        )
+        self.assertEqual(
+            diag["sources"][PRICE]["coverage_percent"],
+            {"nordpool_daily": 93.79, "nordpool_hourly": 6.21},
+        )
+        self.assertEqual(diag["calls"], {"daily": 1, "hourly": 1})
+
+        # Restoring only the hourly sum must replace both partial hours once.
+        restore_hour = True
+        restored = await self.ledger.async_period(DEC, end, now)
+        self.assertEqual(restored["energy_coverage_percent"], 100)
+        self.assertEqual(restored["measured_kwh"], 42.99)
+        self.assertEqual(restored["issues"], [])
+        self.assertEqual(restored["total_sek"], 142.42)
+        self.assertEqual(self.ledger.diagnostics["energy_gaps"]["count"], 0)
+
+    async def test_midnight_recovery_restart_and_changed_revision(self):
+        end = DEC.replace(day=4)
+        boundary = int(DEC.replace(day=2).timestamp())
+        self.responses["daily"] = daily(DEC, [1500] * 3)
+        rows = self.stats[METER] = []
+        for i, t in enumerate(
+            range(int(DEC.timestamp()) - 300, int(end.timestamp()), 300)
+        ):
+            if t + 300 != boundary:
+                rows.append({"start": t, "sum": i / 100, "state": 100 + i / 100})
+        result = await self.ledger.async_period(DEC, end, NOW)
+        self.assertIn("last_reset", self.ledger.statistics.await_args_list[0].args[4])
+        self.assertEqual(result["measured_kwh"], 8.64)
+        self.assertEqual(result["status"], "estimated")
+        self.assertIn("energy_split", result["estimates"])
+        self.assertEqual(result["energy_coverage_percent"], 100)
+        self.assertEqual(result["issues"], [])
+        self.assertIsNotNone(result["total_sek"])
+        diag = self.ledger.diagnostics
+        self.assertEqual(diag["sources"][PRICE]["price_coverage_percent"], 100)
+        self.assertEqual(diag["energy_gaps"]["count"], 0)
+        repair = diag["energy_recovery"]
+        self.assertEqual(repair["count"], 1)
+        self.assertEqual(D(repair["recovered_kwh"]), D(".02"))
+        self.assertEqual(repair["periods"][0]["method"], "recorder_sum_delta")
+        self.assertTrue(repair["periods"][0]["timing_estimated"])
+        self.stats.clear()
+        restarted = self.new_ledger()
+        self.assertEqual(await restarted.async_period(DEC, end, NOW), result)
+        restarted.statistics.assert_not_awaited()
+        self.assertEqual(restarted.diagnostics["energy_recovery"], repair)
+        self.entry.data["cost_revisions"] = {"2026-12": 1}
+        grid = self.entry.data["contract_history"]["grid"]
+        grid.append(dict(grid[0], effective_from="2026-12-02", transfer_sek_kwh="0.7"))
+        self.stats[METER] = rows
+        changed = await restarted.async_period(DEC, end, NOW)
+        self.assertIsNone(changed["total_sek"])
+        self.assertIn("energy_gap", changed["issues"])
+        self.assertEqual(restarted.diagnostics["energy_recovery"]["count"], 0)
+        for key, row in self.ledger.records.items():
+            self.assertEqual(restarted.records[key], row)
+
+    async def test_november_rollover_is_sparse_until_selected(self):
+        now = DEC + timedelta(hours=1)
+        self.stats[METER] = meter(NOV, now)
+        self.responses["daily"] = daily(NOV, [1500] * 30)
+        self.responses["hourly"] = hourly(DEC, [1500] * 96)
+        await self.ledger.async_period(DEC, now, now)
+        november = (await self.ledger.async_months(now, "2026-11"))[0]
+        self.assertEqual(november["month"], "2026-11")
+        self.assertEqual(november["stored_days"], 1)
+        self.assertEqual(november["expected_days"], 30)
+        self.assertEqual(november["coverage_percent"], 3.33)
+        original = self.ledger.records["2026-11-30@0"].copy()
+        result = await self.ledger.async_period(NOV, DEC, now)
+        self.assertEqual(result["coverage_percent"], 100)
+        self.assertEqual(self.ledger.records["2026-11-30@0"], original)
+        self.assertEqual(len(self.ledger.records), 30)
+        self.assertEqual(
+            (await self.ledger.async_months(now, "2026-11"))[0]["coverage_percent"], 100
+        )
+        previous = dict(self.ledger.records)
+        self.entry.data["cost_revisions"] = {"2026-11": 1}
+        await self.ledger.async_period(NOV, DEC, now)
+        self.assertEqual(len(self.ledger.records), 60)
+        for key, value in previous.items():
+            self.assertEqual(self.ledger.records[key], value)
+
+    async def test_open_day_keeps_midnight_pair_retryable_until_closed(self):
+        midnight = DEC + timedelta(days=1)
+        end = midnight + timedelta(days=1)
+        self.responses["daily"] = daily(DEC, [1500] * 2)
+        self.responses["hourly"] = hourly(midnight, [1500] * 96)
+        self.stats[METER] = [
+            {
+                "start": t,
+                "sum": None if t + 300 == midnight.timestamp() else i / 100,
+                "state": 100 + i / 100,
+            }
+            for i, t in enumerate(
+                range(int(DEC.timestamp()) - 300, int(end.timestamp()), 300)
+            )
+        ]
+        for minutes in (10, 15):
+            result = await self.ledger.async_period(
+                DEC, end, midnight + timedelta(minutes=minutes)
+            )
+            self.assertEqual(result["measured_kwh"], (287 + minutes // 5) / 100)
+            self.assertEqual(result["energy_coverage_percent"], 100)
+            self.assertIn("energy_split", result["estimates"])
+            self.assertNotIn("2026-12-01@0", self.ledger.records)
+        final = await self.ledger.async_period(DEC, end, NOW)
+        self.assertEqual(final["measured_kwh"], 5.76)
+        self.assertEqual(len(self.ledger.records), 2)
+
+    async def test_spot_coverage_is_independent_of_meter_gaps(self):
+        end = DEC + timedelta(days=1)
+        self.entry.data["contract_history"]["retail"][0]["price_model"] = "spot"
+        self.stats[METER] = meter(DEC, end)
+        self.stats[PRICE] = [
+            {"start": row["start"], "mean": "1.0", "min": 1, "max": 1}
+            for row in self.stats[METER][1:145]
+        ]
+        del self.stats[METER][-10]
+        result = await self.ledger.async_period(DEC, end, NOW)
+        self.assertEqual(self.ledger.diagnostics["spot_coverage_percent"], 50)
+        self.assertEqual(self.ledger.diagnostics["spot_gaps"]["count"], 1)
+        self.assertGreater(result["energy_coverage_percent"], 99)
+        self.assertIn("energy_gap", result["issues"])
+        self.assertEqual(self.ledger.diagnostics["energy_recovery"]["count"], 0)
+
     async def test_timeout_backoff_and_retry(self):
         end = DEC + timedelta(days=1)
         self.stats[METER] = meter(DEC, end)

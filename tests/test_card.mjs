@@ -280,3 +280,53 @@ test("contract and price sensor VAT are independently labelled inside quality", 
   assert.match(html(card), /Retail VAT basis.*Excl. VAT.*Spot sensor VAT basis.*Excl. VAT \(from contract\)/);
   assert.doesNotMatch(html(card), /price_vat_basis|vat_basis:excluded/);
 });
+
+test("b10 explains a meter gap independently of Recorder, VAT and price coverage", () => {
+  const id = "sensor.test_area";
+  const attrs = {
+    calculated_cost: {
+      status: "incomplete", missing: [], issues: ["energy_gap"], energy_coverage_percent: 99.95,
+      area_price_sources: ["nordpool_daily", "nordpool_hourly"],
+      monthly_average_net_sek_kwh: { ["2026-12:" + id]: 1.81974 },
+    },
+    price_recovery: {
+      sources: { [id]: { areas: ["SE3"], price_coverage_percent: 100,
+        coverage_percent: { nordpool_daily: 93.79, nordpool_hourly: 6.21 } } },
+      energy_gaps: { count: 1, periods: [["2026-12-09T22:55:00Z", "2026-12-09T23:05:00Z"]] },
+    },
+  };
+  const card = dashboard(attrs);
+  assert.match(html(card), /Recorder OK.*Cost Engine · Luckor i mätvärden/);
+  click(card, "quality");
+  assert.match(html(card), /Energitäckning.*99,95 %.*Pristäckning · SE3.*100 %.*Nord Pool dygn.*93,79 %.*Nord Pool intervall.*6,21 %/);
+  assert.match(html(card), /Energiluckor.*23:55.*00:05.*title="sensor.test_area">2026-12 · SE3/);
+  assert.doesNotMatch(html(card), /avtalsuppgifter|nordpool_|2026-12:sensor/);
+  dashboard(attrs, "2026-12", "en", card);
+  assert.match(html(card), /Missing meter readings.*Price coverage.*Nord Pool daily.*Nord Pool hourly.*Energy gaps/);
+  assert.doesNotMatch(html(card), /contract details|Missing terms/);
+});
+
+test("recovered energy, spot gaps, empty reasons and sparse month details", () => {
+  const attrs = {
+    calculated_cost: { status: "incomplete", missing: [], issues: [] },
+    price_recovery: {
+      spot_coverage_percent: 0,
+      spot_gaps: { count: 5, periods: Array(5).fill(["2026-11-01T10:00Z", "2026-11-01T10:15Z"]) },
+      energy_recovery: { count: 1, recovered_kwh: "0.021", periods: [{
+        start: "2026-11-01T09:00Z", end: "2026-11-01T09:10Z", method: "recorder_sum_delta",
+      }] },
+    },
+    monthly_history: [{ month: "2026-11", cost_gross_sek: 500 }],
+    cost_history: [{ month: "2026-11", status: "incomplete", stored_days: 1, expected_days: 30, coverage_percent: 3.33 }],
+  };
+  const card = dashboard(attrs);
+  click(card, "quality");
+  assert.doesNotMatch(html(card), /avtalsuppgifter/);
+  assert.match(html(card), /Pristäckning · Spotpris.*0 %.*Prisluckor.*\+2.*Återställd energi.*0,021 kWh.*Differens i Recorder-summa.*Uppskattad tidsfördelning/);
+  dashboard(attrs, "2026-12", "en", card);
+  assert.match(html(card), /Recovered energy.*Recorder sum difference.*Estimated timing/);
+  const history = new History();
+  history.setConfig({});
+  history.hass = card._hass;
+  assert.match(html(history), /1\/30 stored CE days/);
+});

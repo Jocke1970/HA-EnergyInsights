@@ -2,8 +2,8 @@
 
 Home Assistant integration for advanced electricity usage, cost and historical energy insights.
 
-> **Development version** `2026.12.0b9` (unreleased)<br>
-> **HACS beta** `2026.12.0b8`<br>
+> **Development version** `2026.12.0b10` (unreleased)<br>
+> **HACS beta** `2026.12.0b9`<br>
 > **Latest stable:** **2026.10.0 / v2026.10.0**
 
 ## Goal
@@ -55,6 +55,8 @@ Enable **Cost engine** in setup or reconfiguration to calculate supplier charges
 
 Select **Energy tax** to choose ordinary, reduced or manual rates. For monthly variable contracts, record a preliminary or invoiced monthly rate separately. Missing data prevents a complete total. See [Cost engine](docs/COST_ENGINE.md) for units, billing rules, the source inventory, tax references, quality and correction steps.
 
+Open **Contracts & data quality** for separate Recorder and Cost Engine status, price and meter coverage, and local gap times. [Energy gap recovery](docs/COST_ENGINE.md#energy-gap-recovery) can verify a missing cumulative difference and mark its timing as estimated when a common tariff applies. A sparse history tooltip shows the number of saved days. Select the historical month to load available evidence.
+
 ## Contract history
 
 During setup use **Add contract terms**. Use **Reconfigure → Add new contract version** to select electricity supply, grid, billing agreement or any combination. Leave the selection empty to keep the current setup. Existing installations require no migration. Recording terms leaves external totals unchanged and does not enable the cost engine.
@@ -72,6 +74,10 @@ The final step saves all sections and source changes together in Home Assistant'
 Monthly CSV archiving is opt-in. Before switching from the legacy writer, follow the [Swedish HA OS migration and rollback guide](docs/ARCHIVE.md). Stop all legacy writers before running `energy_insights.migrate_archive`. It validates the 19-column live file, keeps the original and places SHA-256 backups under `/config/energy_insights/backups/`. Verify the copy before running `energy_insights.enable_archive`. The `disable_archive` action preserves all files.
 
 The backend appends missing closed months using Recorder. Inspect `archive` on `sensor.energy_insights_statistik` for progress, data sources and discrepancies. Historical rows and CE revisions are preserved. No dashboard changes are required.
+
+## Integration icon
+
+The integration bundles a turquoise lightning and chart icon under `custom_components/energy_insights/brand/`. [Home Assistant](https://developers.home-assistant.io/docs/core/integration/brand_images/) supports local branding from 2026.3 and [HACS](https://www.hacs.xyz/docs/publish/integration/#brand-assets) distributes these files with the integration.
 
 ## Runtime testing
 

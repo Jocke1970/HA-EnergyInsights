@@ -26,6 +26,7 @@ from ei_backend.cost_intervals import (
     price_factor,
     recorder_intervals,
 )
+from ei_backend.energy_recovery import recover_energy
 from ei_backend.energy_tax import tax_rate
 
 TZ = ZoneInfo("Europe/Stockholm")
@@ -278,6 +279,104 @@ class Costs(unittest.TestCase):
         saved = BASE.append(c.MonthlyRate(DAY, D("0.123456789123")))
         self.assertEqual(
             c.ContractHistory.from_dict(json.loads(json.dumps(saved.to_dict()))), saved
+        )
+
+
+class CumulativeGapTests(unittest.TestCase):
+    def bridge(
+        self, history=BASE, first=DAY, before=300, after=300, step=300, change=None
+    ):
+        boundary = engine.bounds(first, TZ)[1]
+        left, right = boundary - before, boundary + after
+        rows = [
+            {"start": left - step, "sum": "1", "state": "101"},
+            {"start": right - step, "sum": "1.21", "state": "101.21"},
+        ]
+        if change:
+            change(rows)
+        dates = [first, first + timedelta(days=1)]
+        fine, hours = (rows, []) if step == 300 else ([], rows)
+        items = [Interval(engine.bounds(first, TZ)[0], left, D("2.1"))]
+        return recover_energy(history, dates, TZ, right, items, fine, hours)
+
+    def test_midnight_preserves_total_and_marks_timing(self):
+        items, notes = self.bridge(before=600)
+        self.assertEqual([i.value for i in items], [D("2.1"), D(".14"), D(".07")])
+        self.assertEqual([i.estimated for i in items], [False, True, True])
+        self.assertEqual(len(notes), 2)
+        self.assertEqual(notes[DAY][0]["verified_kwh"], "0.21")
+        self.assertEqual(
+            sum(D(n[0]["allocated_kwh"]) for n in notes.values()), D(".21")
+        )
+
+    def test_hourly_only_and_no_unbounded_interpolation(self):
+        items, notes = self.bridge(before=3600, after=3600, step=3600)
+        self.assertEqual(len(notes), 2)
+        self.assertEqual(sum(i.value for i in items), D("2.31"))
+        self.assertFalse(self.bridge(before=3600, after=7200, step=3600)[1])
+
+    def test_reset_inconsistency_invalid_and_conflicting_rows(self):
+        for change in (
+            lambda r: r[1].update(last_reset=END),
+            lambda r: r[1].update(state="0.21"),
+            lambda r: r[1].update(sum="0.21"),
+            lambda r: r[1].update(state="101.20"),
+            lambda r: r[1].update(state=None),
+            lambda r: r.append(dict(r[0], sum="1.01")),
+            lambda r: r.append({"start": END - 300, "sum": 1.1, "state": 5}),
+        ):
+            items, notes = self.bridge(change=change)
+            self.assertFalse(notes)
+            self.assertEqual(len(items), 1)
+
+    def test_verified_zero_and_missing_zero_are_distinct(self):
+        items, notes = self.bridge(change=lambda r: r[1].update(sum=1, state=101))
+        self.assertEqual(len(notes), 2)
+        self.assertEqual([i.value for i in items[1:]], [0, 0])
+        self.assertFalse(
+            self.bridge(change=lambda r: r[1].update(sum=None, state=101))[1]
+        )
+
+    def test_midnight_change_and_month_boundaries_need_independent_totals(self):
+        tomorrow = DAY + timedelta(days=1)
+        for key, changed in (
+            (
+                "retail",
+                replace(RETAIL, effective_from=tomorrow, fixed_price_sek_kwh=D(2)),
+            ),
+            (
+                "billing",
+                replace(DIRECT, effective_from=tomorrow, mode=c.BillingMode.SUBMETER),
+            ),
+            ("grid", replace(GRID, effective_from=tomorrow, transfer_sek_kwh=D(1))),
+            ("tax", c.TaxTerms(tomorrow, c.TaxMode.REGIONAL)),
+        ):
+            history = replace(BASE, **{key: (*getattr(BASE, key), changed)})
+            self.assertFalse(self.bridge(history)[1])
+        self.assertFalse(self.bridge(first=date(2026, 12, 31))[1])
+        self.assertFalse(self.bridge(first=date(2027, 1, 31))[1])
+
+    def test_no_invented_spot_window_or_demand_profile(self):
+        for history in (
+            replace(BASE, retail=(SPOT,)),
+            replace(BASE, grid=(replace(GRID, demand_charge_applies=True),)),
+            replace(BASE, grid=(replace(GRID, window_transfer_sek_kwh=D(".20")),)),
+        ):
+            self.assertFalse(self.bridge(history)[1])
+
+    def test_known_boundary_allows_recovery_within_one_month(self):
+        start = engine.bounds(date(2027, 1, 1), TZ)[0]
+        rows = [
+            {"start": start - 300, "sum": 1, "state": 21},
+            {"start": start + 300, "sum": 1.3, "state": 21.3},
+        ]
+        items, notes = recover_energy(
+            BASE, [date(2027, 1, 1)], TZ, start + 600, [], rows, []
+        )
+        self.assertEqual(len(notes), 1)
+        self.assertEqual(items[0].value, D(".3"))
+        self.assertFalse(
+            recover_energy(BASE, [date(2027, 1, 1)], TZ, start + 300, [], rows, [])[0]
         )
 
 

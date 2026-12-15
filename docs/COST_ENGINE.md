@@ -1,4 +1,4 @@
-# Electricity costs in 2026.12.0b9
+# Electricity costs in 2026.12.0b10
 
 ## Enabling the calculation
 
@@ -80,6 +80,47 @@ In Developer Tools → States inspect `price_recovery` on the statistics sensor 
 - `calls`, `cache_hits` and `rejected` describe the latest refresh. Reasons distinguish timeouts, missing dates, incompatible settings, overlapping intervals and other invalid responses. `service_input`, `service_divisor` and `output` describe normalization.
 - `energy_gaps` lists meter gaps independently. Gap lists show a count and the first 20 contiguous periods, using local timestamps with offsets and exclusive ends. A missing cumulative reading can break both adjacent increments. Coverage excludes the union of missing energy and price periods. A complete area mean may be visible while energy is incomplete and the total remains unavailable.
 
+### Energy gap recovery
+
+Recorder timestamps identify bucket starts. The cumulative `sum` and meter `state` belong to the end of the bucket. Losing a sum at local midnight can invalidate **both** adjacent differences, even with raw sensor updates on both sides. A full hourly replacement may still resolve the problem. The day split happens after interval selection.
+
+1. Find uncovered spans after selecting one resolution per hour. Use the same Recorder reads as before, requesting `last_reset` too. Only consider spans with two endpoints at the same resolution. The limits are one hour for five-minute data and two hours for hourly data. These conservative limits restrict the time distribution estimate.
+2. Require finite, nondecreasing endpoint sums and states in kWh. Verify their differences agree within 0.00000001 kWh for floating-point noise. Reject changed reset markers, conflicting rows and inconsistent intermediate evidence. A missing interior sum can be crossed when its state is consistent. Zero consumption requires affirmative evidence.
+3. Accept the measured difference once. An independent complete saved meter day takes priority over an estimated split. The active retail, grid, billing, tax and monthly records must agree across midnight. A gap crossing a month or year needs a separate boundary reading. Individual spot, time-window transfer and direct demand tariffs cannot use this recovery. The engine retains `energy_gap` when evidence or eligibility fails.
+4. For a common monthly rate, allocate the verified kWh over the affected days by elapsed UTC seconds, giving the last part the Decimal remainder. The total is measured. The timing is estimated (`energy_split`). The result stays `estimated` even with 100% coverage. Linked days remain retryable until closed together. A correction cannot reuse an old allocation as an independent meter reading. Finalized days and older revisions stay intact.
+
+Open **Contracts & data quality** to compare Recorder and CE status, energy, price and matched cost coverage. The notice uses the reported causes. Missing terms are listed only when present. Area prices show month and bidding area with the source entity in the tooltip. The first three gaps per group use HA local time.
+
+In the unrecorded `price_recovery` attribute, each area source has an independent `price_coverage_percent`. Individual spot has `spot_coverage_percent` and `spot_gaps` when interval evidence is available. These percentages describe price time, independent of the meter. `energy_recovery` reports a count, `recovered_kwh` allocated to the selection, and up to 20 unique spans with local boundaries, `verified_kwh`, `method: recorder_sum_delta` and `timing_estimated`. The two sides of a midnight gap count once. Unresolved intervals stay in `energy_gaps`.
+
+#### Read-only Recorder check
+
+In the browser console of an authenticated HA dashboard, run the following to inspect the December example. Adjust the statistics sensor ID if renamed. The two tables show UTC bucket boundaries. Local midnight in this example is 23:00 UTC on December 9. Check the rows **ending** at the boundaries and the surrounding hours before drawing conclusions. Short-term statistics may already have expired. Keep private meter values local.
+
+```js
+(async () => {
+  const ha = document.querySelector("home-assistant").hass
+  const sensor = ha.states["sensor.energy_insights_statistik"] ?? ha.states["sensor.statistik"]
+  const id = sensor?.attributes.source_energy_total
+  if (!id) throw new Error("Check the statistics sensor ID and source_energy_total")
+  for (const period of ["5minute", "hour"]) {
+    const rows = await ha.callWS({
+      type: "recorder/statistics_during_period",
+      statistic_ids: [id], period,
+      start_time: "2026-12-09T22:00:00+01:00",
+      end_time: "2026-12-10T02:00:00+01:00",
+      units: {energy: "kWh"}, types: ["sum", "state", "last_reset"]
+    })
+    console.table((rows[id] || []).map(r => ({
+      period, ...r, start: new Date(r.start).toISOString(),
+      end: new Date(r.end).toISOString()
+    })))
+  }
+})()
+```
+
+Raw state history alone cannot verify the energy in the exact 23:55–00:05 interval. No interpolation from nearby raw samples or replacement with a live consumption override occurs.
+
 ## Variable retail fees and optional invoices
 
 The retail sum includes energy, signed markup, a separate signed variable amount per billed kWh and the fixed subscription. Manually entered energy and variable amounts follow the retail VAT setting. Existing b5 contracts without a separate component retain their previous total. For automatic monthly average pricing, explicitly configure the fee or enter a dated zero if the agreement has none.
@@ -134,7 +175,7 @@ All table amounts exclude VAT. The reduction applies only to eligible consumers 
 
 | Existing input | How the legacy backend uses it | Use in CE calculations |
 |---|---|---|
-| Cumulative energy | Recorder monthly and daily changes | Adjacent Recorder sums converted to kWh |
+| Cumulative energy | Recorder monthly and daily changes | Adjacent Recorder sums and verified cumulative differences in kWh |
 | Power | Peak demand display | None |
 | Net Nord Pool price | Price records and extrema | Only when explicitly chosen as the retail spot source |
 | Cumulative gross and net cost | Separate monthly changes from external templates | None |
@@ -149,7 +190,7 @@ The net template uses `sensor.nordpool_kwh_se3_sek_2_10_025`. The gross template
 
 The [b5 monthly archive](ARCHIVE.md) retains the externally derived gross and net columns. For each closed month it requires complete hourly sums and meter endpoints, compares valid monthly utility `last_period` readings and holds discrepancies. Cost per kWh requires positive energy. Preserved history is independent of dashboard selection and CE corrections. A future CE export requires its own versioned schema.
 
-Recorder supplies five-minute short-term and hourly long-term statistics. Within each UTC hour the engine uses complete fine data when available, otherwise one full hourly bucket, never both. Energy uses adjacent reset-adjusted sums, with a preceding reading requested across the period boundary. Gaps and decreasing sums cannot establish a valid increment. The active period ends at the last five-minute boundary minus one bucket for Recorder to finish writing.
+Recorder supplies five-minute short-term and hourly long-term statistics. Within each UTC hour the engine uses complete fine data when available, otherwise one full hourly bucket, never both. Energy uses adjacent reset-adjusted sums, with a preceding reading requested across the period boundary. Decreasing sums block an increment. Nonadjacent values require the separate checks in [energy gap recovery](#energy-gap-recovery). The active period ends at the last five-minute boundary minus one bucket for Recorder to finish writing.
 
 A spot sensor must report SEK, kr or öre per Wh, kWh or MWh. Matching uses the actual overlap of UTC intervals. Five-minute prices can resolve quarter-hour changes. Splitting a coarser energy increment uniformly across prices, hourly prices, varying bucket prices or state-only price records yield an estimate. Missing prices never use today's price for a past interval. Local dates select contracts and tax, so repeated autumn hours remain distinct and spring days have 23 hours.
 
@@ -195,6 +236,8 @@ The independent `cost_history` series is joined by month with the original `mont
 The card uses a minimum readable label width and scales each SVG to the available space. Long histories start at the latest month. Each graph restores its own horizontal offset on refresh. Shared status and coverage appear below the graph, while mixed sources use month labels and a key. Hover, tap or press Enter on a month for details. The CE VAT label appears only when the chart contains a usable CE series. The cost specification displays SEK amounts with two decimals and per-kWh rates with up to three. The underlying calculations and storage are unchanged in b4.
 
 Only saved closed days in the active revision contribute to previous months. Selecting the current month or year also supplies a transient month-to-date row through the same cutoff. A different selection omits that transient row. No bulk backfill runs when opening the graphs. Select a historical period to populate it from available statistics. Summaries are cached in memory by ledger snapshot, month, history start, time zone and revisions. The first aggregation runs in an executor. The new series is excluded from Recorder storage. No new Store format or Recorder query is required.
+
+At rollover, selecting December also closes November 30. If this is the only saved November day, one full day out of 30 yields 3.33% matched coverage. This percentage alone says nothing about Recorder retention. Sparse history rows expose `stored_days` and `expected_days` in the cost chart details. Select November to fetch missing days. If coverage stays low, inspect the gaps in the selected month and its active revision. Use the explicit recalculation action below to create another revision.
 
 ## Storage and corrections
 

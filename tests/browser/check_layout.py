@@ -38,6 +38,11 @@ def check(page, output):
                 problems = page.evaluate("o=>{render(o);return check(o)}", opts)
                 if problems:
                     errors.append(f"{width} {dark} {language} b6 {problems}")
+                for status in ("incomplete", "estimated"):
+                    recovery = dict(opts, status=status, recovery=True)
+                    problems = page.evaluate("o=>{render(o);return check(o)}", recovery)
+                    if problems:
+                        errors.append(f"{width} {dark} {language} b10 {status} {problems}")
         theme = "dark" if dark else "light"
         for name, status, sections in [
             ("overview", "incomplete", []),
@@ -55,6 +60,7 @@ def check(page, output):
                     "status": status,
                     "sections": sections,
                     "mixed": name == "mixed",
+                    "recovery": name == "quality",
                 },
             )
             page.locator("energy-insights-card").screenshot(
@@ -77,7 +83,7 @@ def check(page, output):
         assert page.locator("output").first.text_content()
     assert not errors, json.dumps(errors, ensure_ascii=False, indent=2)
     print(
-        "72 width/theme/mode combinations and 36 b6 combinations passed, plus long history, scrolling and keyboard checks"
+        "72 width/theme/mode combinations and 36 b6 combinations passed, 72 b10 combinations passed, plus long history, scrolling and keyboard checks"
     )
 
 

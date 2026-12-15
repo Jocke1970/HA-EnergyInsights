@@ -3,6 +3,7 @@
 import asyncio
 from collections import Counter
 from datetime import date, datetime
+from decimal import Decimal
 from time import monotonic
 from zoneinfo import ZoneInfo
 
@@ -261,7 +262,25 @@ class PriceRecovery:
         """Keep detailed per-source and missing-period evidence out of Recorder."""
         sources = {}
         energy_gaps = []
+        repairs = {}
+        recovered = Decimal(0)
+        spot_seconds = spot_expected = 0
+        spot_gaps = []
         for row in rows:
+            for note in row.get("energy_recovery", ()):
+                key = (note["start"], note["end"])
+                recovered += Decimal(note["allocated_kwh"])
+                repairs[key] = {
+                    "start": datetime.fromtimestamp(key[0], tz).isoformat(),
+                    "end": datetime.fromtimestamp(key[1], tz).isoformat(),
+                    "verified_kwh": note["verified_kwh"],
+                    "method": note["method"],
+                    "timing_estimated": note["timing_estimated"],
+                }
+            if evidence := row.get("spot_coverage"):
+                spot_seconds += evidence["seconds"]
+                spot_expected += row["seconds"]
+                spot_gaps.extend(evidence["gaps"])
             energy_gaps.extend(row.get("energy_gaps", []))
             for source, fact in row.get("areas", {}).items():
                 item = sources.setdefault(
@@ -305,6 +324,9 @@ class PriceRecovery:
 
         for source, item in sources.items():
             item["seconds"] = dict(item["seconds"])
+            item["price_coverage_percent"] = round(
+                100 * sum(item["seconds"].values()) / item["expected_seconds"], 2
+            )
             item["coverage_percent"] = {
                 name: round(100 * seconds / item["expected_seconds"], 2)
                 for name, seconds in item["seconds"].items()
@@ -318,6 +340,15 @@ class PriceRecovery:
         return {
             "sources": sources,
             "energy_gaps": ranges(energy_gaps),
+            "energy_recovery": {
+                "count": len(repairs),
+                "recovered_kwh": str(recovered),
+                "periods": list(repairs.values())[:20],
+            },
+            "spot_coverage_percent": round(100 * spot_seconds / spot_expected, 2)
+            if spot_expected
+            else None,
+            "spot_gaps": ranges(spot_gaps),
             "calls": dict(self.calls),
             "cache_hits": dict(self.hits),
             "rejected": dict(self.rejected),

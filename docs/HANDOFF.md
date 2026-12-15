@@ -1,6 +1,20 @@
-# Development handoff — 2026.12.0b9
+# Development handoff — 2026.12.0b10
 
-The current HACS prerelease is [v2026.12.0b8](https://github.com/Jocke1970/HA-EnergyInsights/releases/tag/v2026.12.0b8) at `debf1f7`. Development of b9 is authorized on dev only. Publication requires separate approval. **Keep the legacy files and original CSV. Leave the legacy automation off.**
+The current HACS prerelease is [v2026.12.0b9](https://github.com/Jocke1970/HA-EnergyInsights/releases/tag/v2026.12.0b9) at `46bc236`. **Keep the legacy files and original CSV. Leave the legacy automation off.**
+
+## b10 development and remaining checks
+
+The maintainer's raw readings rose across midnight without a visible reset or unavailable state. The nearest readings straddled midnight by several minutes. They do not establish the statistics at the gap boundaries. The synthetic b9 replay below isolates one mechanism. The live cause still needs the [read-only Recorder check](COST_ENGINE.md#read-only-recorder-check).
+
+- On a separately approved HACS build, reopen December. Check `price_recovery.energy_recovery`, unresolved `energy_gaps`, price origins, the cutoff and the CE amount against the bill. A successful bridge requires agreement between meter state and cumulative sum, with `energy_split` for estimated timing. Do not edit the agreements to close a gap.
+- Inspect November's stored day count before selecting that month. The rollover-only fixture produces 3.33% from one day. Selecting November with complete data raises coverage to 100%. The live ledger and retained November statistics have not been inspected. Use explicit recalculation for a new revision if required.
+- Verify the local icon in light and dark HA themes, the Swedish and English quality section, compact intervals and the area tooltip. Check persistence after restart, Pi calculation time, Recorder load and unchanged archive status. Keep all earlier verification items open, including the first actual monthly write.
+
+## b9 runtime verification
+
+The maintainer approved price recovery for the current December period. Two service calls provided 100% price coverage (93.79% daily, 6.21% hourly). The net monthly average was 1.81974 SEK/kWh. Contracts and VAT settings were preserved. Archiving was active without errors. No required terms were missing. The only reported issue was `energy_gap` at 99.95% energy coverage.
+
+The reported gap runs from 2026-12-09 23:55 through 2026-12-10 00:05 local time (UTC+01:00). In a synthetic replay, omitting the five-minute and hourly cumulative sums ending at midnight reproduced this exact ten-minute gap. Restoring the hourly sum alone restored coverage without duplicate energy. The replay does not establish which live readings were available. The live Recorder sums remain unverified.
 
 ## b8 runtime verification
 
@@ -139,9 +153,9 @@ node --check custom_components/energy_insights/frontend/energy-insights-card.js
 node --test tests/test_card.mjs
 ```
 
-Local checks passed for 73 standalone Python tests, 87 HA tests and 16 card tests (159 existing and 17 new), plus compilation, JSON, JavaScript syntax and version synchronization. HA tests use real config entry storage in a temporary directory, with platform setup and scheduled reload mocked. Recorder statistics, prices and meter readings are synthetic. Reload tests use fresh Store instances. Card tests use simulated entity states and events.
+Local checks passed for 80 standalone Python tests, 93 HA tests and 18 card tests (176 existing and 15 new), plus compilation, JSON, JavaScript syntax and version synchronization. HA tests use real config entry storage in a temporary directory, with platform setup and scheduled reload mocked. Recorder statistics, prices and meter readings are synthetic. Reload tests use fresh Store instances. Card tests use simulated entity states and events.
 
-The separate browser job runs `python tests/browser/check_layout.py <screenshot-directory>` with Playwright and local Chrome or Chromium. It exercises 300, 360, 400, 450, 480, 500, 520, 600 and 880 px in light and dark themes for all four modes. It retains 72 baseline and 36 advanced combinations covering both languages, themes and all nine widths. Advanced fixtures also exercise the two VAT labels. It checks sizing, four visible months from 480 px, 18-month scrolling, independent offsets after a sensor refresh, keyboard interaction and open sections. The CI artifact `card-screenshots` contains 500 px examples from synthetic states and mock icons. This dependency is for tests only.
+The separate browser job runs `python tests/browser/check_layout.py <screenshot-directory>` with Playwright and local Chrome or Chromium. It exercises 300, 360, 400, 450, 480, 500, 520, 600 and 880 px in light and dark themes for all four modes. It retains 72 baseline and 36 advanced combinations covering both languages, themes and all nine widths. Advanced fixtures also exercise the two VAT labels. Another 72 b10 combinations cover incomplete and recovered data in both languages and themes. It checks sizing, four visible months from 480 px, 18-month scrolling, independent offsets after a sensor refresh, keyboard interaction and open sections. The CI artifact `card-screenshots` contains 500 px examples from synthetic states and mock icons. This dependency is for tests only.
 
 The b3 benchmark with a synthetic ten-year UTC archive (3,652 daily records) produced 120 months. The isolated aggregation took 18.1 ms median over 11 uncached runs on the cloud executor with Python 3.13, excluding disk reads, Recorder and interval matching. After a temporary Store reload the automated test reused the same result for 20 reads without statistics queries or writes. Headless Chromium smoke checks covered 300–880 px containers, light and dark styling and simulated HA states. The mock used placeholder icons.
 
