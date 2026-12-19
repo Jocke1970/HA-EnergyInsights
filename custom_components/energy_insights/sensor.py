@@ -4,15 +4,78 @@ from __future__ import annotations
 
 from typing import override
 
-from homeassistant.components.sensor import SensorDeviceClass, SensorEntity
+from homeassistant.components.sensor import (
+    SensorDeviceClass,
+    SensorEntity,
+    SensorEntityDescription,
+    SensorStateClass,
+)
 from homeassistant.const import UnitOfEnergy
+from homeassistant.core import callback
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.device_registry import DeviceInfo
+from homeassistant.helpers.event import (
+    async_track_state_change_event,
+    async_track_time_change,
+)
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
+from homeassistant.util import dt as dt_util
 
 from . import EnergyInsightsConfigEntry
-from .const import DOMAIN, NAME, STATISTICS_SENSOR_UNIQUE_ID, VERSION
+from .const import (
+    CONF_CONTRACT_HISTORY,
+    CONF_COST_ENGINE,
+    DOMAIN,
+    NAME,
+    STATISTICS_SENSOR_UNIQUE_ID,
+    VERSION,
+)
+from .contracts import ContractHistory, PriceModel, active_on
 from .coordinator import EnergyInsightsCoordinator
+from .live_prices import Reading, current_price
+
+_CURRENT = "current_gross_price"
+_SENSORS = (
+    *(
+        SensorEntityDescription(
+            key=key,
+            translation_key=key,
+            native_unit_of_measurement="SEK/kWh",
+            state_class=SensorStateClass.MEASUREMENT,
+            suggested_display_precision=4,
+            icon="mdi:lightning-bolt",
+        )
+        for key in (_CURRENT, "monthly_gross_price", "monthly_net_price")
+    ),
+    SensorEntityDescription(
+        key="monthly_cost",
+        translation_key="monthly_cost",
+        native_unit_of_measurement="SEK",
+        device_class=SensorDeviceClass.MONETARY,
+        state_class=SensorStateClass.TOTAL,
+        suggested_display_precision=2,
+        icon="mdi:cash",
+    ),
+    # A projection is not a running total. HA only permits TOTAL for monetary sensors.
+    SensorEntityDescription(
+        key="monthly_forecast",
+        translation_key="monthly_forecast",
+        native_unit_of_measurement="SEK",
+        device_class=SensorDeviceClass.MONETARY,
+        suggested_display_precision=2,
+        icon="mdi:chart-line",
+    ),
+)
+
+
+def _device(coordinator):
+    return DeviceInfo(
+        identifiers={(DOMAIN, coordinator.config_entry.entry_id)},
+        name=NAME,
+        manufacturer="Jocke1970",
+        model="Energy Insights",
+        sw_version=VERSION,
+    )
 
 
 async def async_setup_entry(
@@ -33,7 +96,19 @@ async def async_setup_entry(
     ):
         registry.async_update_entity(current_entity_id, new_entity_id=target_entity_id)
 
-    async_add_entities([EnergyInsightsStatisticsSensor(entry.runtime_data)])
+    entities: list[SensorEntity] = [EnergyInsightsStatisticsSensor(entry.runtime_data)]
+    if entry.data.get(CONF_COST_ENGINE) is True:
+        config = entry.data.get(CONF_CONTRACT_HISTORY)
+        try:
+            history = ContractHistory.from_dict(config) if config else ContractHistory()
+        except ValueError:
+            # CostHistory reports the error. Keep the legacy statistics entity usable.
+            history = ContractHistory()
+        entities.extend(
+            EnergyInsightsCostSensor(entry.runtime_data, description, history)
+            for description in _SENSORS
+        )
+    async_add_entities(entities)
 
 
 class EnergyInsightsStatisticsSensor(
@@ -53,13 +128,7 @@ class EnergyInsightsStatisticsSensor(
     def __init__(self, coordinator: EnergyInsightsCoordinator) -> None:
         """Initialize the statistics sensor."""
         super().__init__(coordinator)
-        self._attr_device_info = DeviceInfo(
-            identifiers={(DOMAIN, coordinator.config_entry.entry_id)},
-            name=NAME,
-            manufacturer="Jocke1970",
-            model="Energy Insights",
-            sw_version=VERSION,
-        )
+        self._attr_device_info = _device(coordinator)
 
     @property
     @override
@@ -93,7 +162,11 @@ class EnergyInsightsStatisticsSensor(
                 else {}
             ),
             **({"price_recovery": data.price_recovery} if data.price_recovery else {}),
-            **({"cost_history": data.cost_history} if data.cost_history is not None else {}),
+            **(
+                {"cost_history": data.cost_history}
+                if data.cost_history is not None
+                else {}
+            ),
             **({"agreement": data.agreement} if data.agreement else {}),
             "current_month": data.current_month,
             "energy_kwh": data.energy_kwh,
@@ -144,3 +217,119 @@ class EnergyInsightsStatisticsSensor(
             "monthly_history": data.monthly_history,
             "monthly_history_rows": len(data.monthly_history),
         }
+
+
+class EnergyInsightsCostSensor(
+    CoordinatorEntity[EnergyInsightsCoordinator], SensorEntity
+):
+    """Read shared MTD evidence or reprice an additional kWh without any I/O."""
+
+    _attr_has_entity_name = True
+    _unrecorded_attributes = frozenset(
+        {
+            "calculated_at",
+            "as_of",
+            "monthly_average_net_sek_kwh",
+            "tariff_versions",
+            "measured_kwh",
+            "billed_kwh",
+            "coverage_percent",
+            "price_coverage_percent",
+            "energy_coverage_percent",
+            "area_price_sources",
+            "variable_cost_sources",
+            "monthly_rate_status",
+            "price_models",
+            "issues",
+            "estimates",
+            "missing",
+        }
+    )
+
+    def __init__(self, coordinator, description, history):
+        super().__init__(coordinator)
+        self.entity_description = description
+        self._attr_device_info = _device(coordinator)
+        self._attr_unique_id = f"{DOMAIN}_{description.key}"
+        # Suggest the complete ID once. HA preserves registry renames and handles collisions.
+        self.entity_id = f"sensor.{self._attr_unique_id}"
+        self._history = history
+        self._refresh_value()
+
+    async def async_added_to_hass(self) -> None:
+        await super().async_added_to_hass()
+        current = self.entity_description.key == _CURRENT
+        if current:
+            sources = {
+                retail.price_entity
+                for retail in self._history.retail
+                if retail.price_model == PriceModel.SPOT
+                and retail.price_entity
+                and retail.price_entity != self.entity_id
+            }
+            if sources:
+                self.async_on_remove(
+                    async_track_state_change_event(
+                        self.hass, sources, self._local_update
+                    )
+                )
+        # Local tariff windows turn on whole hours. Expire old MTD values
+        # at local midnight on the first, even before the next Recorder refresh.
+        self.async_on_remove(
+            async_track_time_change(
+                self.hass,
+                self._local_update,
+                hour=None if current else 0,
+                minute=0,
+                second=0,
+            )
+        )
+        self._refresh_value()
+
+    @callback
+    def _local_update(self, _event):
+        self._handle_coordinator_update()
+
+    @callback
+    def _handle_coordinator_update(self) -> None:
+        self._refresh_value()
+        super()._handle_coordinator_update()
+
+    @callback
+    def _refresh_value(self):
+        now = dt_util.now()
+        key = self.entity_description.key
+        data = self.coordinator.data
+        month = data.live_month if data else None
+        if month and month.month != now.strftime("%Y-%m"):
+            month = None
+        if key == _CURRENT:
+            contract = active_on(self._history.retail, now.date())
+            state = None
+            if (
+                contract
+                and contract.price_model == PriceModel.SPOT
+                and contract.price_entity
+                and contract.price_entity != self.entity_id
+            ):
+                state = self.coordinator.hass.states.get(contract.price_entity)
+            reading = current_price(self._history, now, month, state)
+        elif month:
+            reading = month.reading(key)
+        else:
+            issues = data.live_issues if data else ()
+            reading = Reading(
+                None,
+                {
+                    "status": "incomplete",
+                    "month": now.strftime("%Y-%m"),
+                    "calculated_at": now.isoformat(),
+                    "issues": list(issues) or ["waiting_for_recorder"],
+                },
+            )
+        if key == "monthly_cost":
+            self._attr_last_reset = now.replace(
+                day=1, hour=0, minute=0, second=0, microsecond=0, fold=0
+            )
+        self._attr_native_value = reading.value
+        self._attr_extra_state_attributes = reading.attributes

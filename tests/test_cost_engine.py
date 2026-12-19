@@ -4,7 +4,7 @@ import json
 import sys
 import unittest
 from dataclasses import replace
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from decimal import Decimal as D
 from pathlib import Path
 from types import ModuleType
@@ -28,6 +28,7 @@ from ei_backend.cost_intervals import (
 )
 from ei_backend.energy_recovery import recover_energy
 from ei_backend.energy_tax import tax_rate
+from ei_backend.live_prices import LiveMonth, current_price
 
 TZ = ZoneInfo("Europe/Stockholm")
 DAY = date(2026, 12, 1)
@@ -1128,4 +1129,169 @@ class CorrectionPeriodsTests(unittest.TestCase):
         self.assertEqual(
             affected_months(before, after, "monthly", DAY, date(2027, 3, 1)),
             ["2026-12"],
+        )
+
+
+class LiveRateTests(unittest.TestCase):
+    now = datetime(2026, 12, 1, 10, tzinfo=TZ)
+
+    def settle(self, history, *days):
+        end = (
+            engine.bounds(date.fromisoformat(days[-1]["day"]), TZ)[0]
+            + days[-1]["seconds"]
+        )
+        return LiveMonth.from_days(history, list(days), self.now, end)
+
+    def test_submeter_and_dated_changes_use_measured_kwh_once(self):
+        second = DAY + timedelta(days=1)
+        half = replace(TENANT, measured_energy_share_percent=D(50))
+        change = replace(RETAIL, effective_from=second, fixed_price_sek_kwh=D(2))
+        h = replace(
+            BASE,
+            billing=(half, replace(TENANT, effective_from=second)),
+            retail=(RETAIL, change),
+        )
+        month = self.settle(h, dayrow(h, kwh=2), dayrow(h, second, kwh=6))
+        # 2 measured kWh at half share and 6 at full share.
+        net = (D("1.66") + 6 * D("2.66")) / 8
+        self.assertEqual(month.reading("monthly_net_price").value, net)
+        self.assertEqual(month.reading("monthly_gross_price").value, net * D("1.25"))
+        self.assertEqual(month.report["billed_kwh"], 7)
+        self.assertEqual(current_price(h, self.now, month, None).value, D("1.0375"))
+        self.assertEqual(
+            current_price(h, self.now.replace(day=2), month, None).value, D("3.325")
+        )
+
+    def test_fixed_fees_and_demand_do_not_enter_prices(self):
+        h = replace(BASE, grid=(PEAK,))
+        a = profile(h, values=[4, 5] + [0] * 22, seconds=3600)
+        b = profile(h, DAY.replace(day=2), values=[1] * 24, seconds=3600)
+        month = self.settle(h, a, b)
+        self.assertGreater(month.report["fixed_gross_sek"], 0)
+        self.assertGreater(month.report["components_net_sek"]["demand"], 0)
+        self.assertEqual(month.reading("monthly_cost").value, month.report["total_sek"])
+        self.assertIsNone(month.reading("monthly_forecast").value)
+        for key in ("current", "monthly_gross_price"):
+            quote = (
+                current_price(h, self.now, month, None)
+                if key == "current"
+                else month.reading(key)
+            )
+            self.assertEqual(quote.value, D("2.075"))
+        # Missing subscriptions block the total but leave a known tariff usable.
+        h = replace(BASE, retail=(replace(RETAIL, monthly_fee_sek=None),))
+        month = self.settle(h, dayrow(h))
+        self.assertIsNone(month.reading("monthly_cost").value)
+        self.assertEqual(month.reading("monthly_gross_price").value, D("2.075"))
+
+    def test_current_and_monthly_window_tariff(self):
+        grid = replace(
+            GRID,
+            window_transfer_sek_kwh=D("1.25"),
+            window_start=22,
+            window_end=2,
+            weekdays_only=True,
+            active_months="12",
+            excluded_dates="2026-12-03",
+        )
+        h = replace(BASE, grid=(grid,))
+        row = profile(h, values=[1] * 24, seconds=3600)
+        month = self.settle(h, row)
+        self.assertEqual(month.reading("monthly_net_price").value, D("1.793333"))
+        for day, hour, expected in [
+            (1, 22, "3.075"),
+            (2, 1, "3.075"),
+            (2, 2, "2.075"),
+            (3, 1, "2.075"),
+            (5, 22, "2.075"),
+        ]:
+            price = current_price(h, self.now.replace(day=day, hour=hour), month, None)
+            self.assertEqual(price.value, D(expected))
+        broken = replace(h, grid=(replace(grid, window_end=None),))
+        self.assertIsNone(current_price(broken, self.now, month, None).value)
+        self.assertIsNone(
+            self.settle(broken, dayrow(broken)).reading("monthly_net_price").value
+        )
+
+    def test_monthly_invoice_revalues_prior_usage_and_handles_negative_vat(self):
+        h = replace(
+            BASE,
+            retail=(
+                replace(
+                    MONTHLY,
+                    vat_basis=GROSS,
+                    markup_sek_kwh=D(".125"),
+                    variable_sek_kwh=D(".05"),
+                ),
+            ),
+        )
+        self.assertIsNone(current_price(h, self.now, None, None).value)
+        preliminary = h.append(c.MonthlyRate(DAY, preliminary_sek_kwh=D("1.25")))
+        invoiced = preliminary.append(c.MonthlyRate(DAY, invoiced_sek_kwh=D("-1.25")))
+        for history, expected, status in [
+            (preliminary, "2.125", "estimated"),
+            (invoiced, "-0.375", "calculated"),
+        ]:
+            month = self.settle(history, dayrow(history, kwh=8))
+            now = current_price(history, self.now, month, None)
+            self.assertEqual(now.value, D(expected))
+            self.assertEqual(now.attributes["status"], status)
+            self.assertEqual(month.reading("monthly_gross_price").value, D(expected))
+            self.assertEqual(
+                month.reading("monthly_net_price").value, D(expected) / D("1.25")
+            )
+
+    def test_automatic_price_revalues_the_whole_month_and_survives_energy_gap(self):
+        a = profile(AUTO_HISTORY, values=[10] * 24, prices=[1] * 24, seconds=3600)
+        b = profile(
+            AUTO_HISTORY,
+            DAY.replace(day=2),
+            values=[1] * 24,
+            prices=[3] * 24,
+            seconds=3600,
+        )
+        first = self.settle(AUTO_HISTORY, a)
+        second = self.settle(AUTO_HISTORY, a, b)
+        self.assertEqual(first.reading("monthly_net_price").value, D("1.68"))
+        self.assertEqual(second.reading("monthly_net_price").value, D("2.68"))
+        self.assertEqual(
+            current_price(AUTO_HISTORY, self.now, second, None).value, D("3.35")
+        )
+        self.assertIsNone(a["net"]["supply"])
+        partial = engine.calculate_day(
+            AUTO_HISTORY, DAY, TZ, [], {SPOT.price_entity: [Interval(START, END, D(1))]}
+        )
+        month = self.settle(AUTO_HISTORY, partial)
+        self.assertIsNone(month.reading("monthly_net_price").value)
+        self.assertEqual(
+            current_price(AUTO_HISTORY, self.now, month, None).value, D("2.10")
+        )
+        self.assertIsNone(current_price(AUTO_HISTORY, self.now, None, None).value)
+
+    def test_no_data_is_not_zero_and_zero_is_not_missing(self):
+        self.assertIsNone(
+            current_price(c.ContractHistory(), self.now, None, None).value
+        )
+        month = self.settle(BASE, dayrow(BASE, kwh=0))
+        self.assertIsNone(month.reading("monthly_gross_price").value)
+        self.assertEqual(current_price(BASE, self.now, month, None).value, D("2.075"))
+        for share, expected in ((D(0), D(0)), (None, None)):
+            h = replace(
+                BASE, billing=(replace(TENANT, measured_energy_share_percent=share),)
+            )
+            result = self.settle(h, dayrow(h))
+            self.assertEqual(current_price(h, self.now, result, None).value, expected)
+            self.assertEqual(result.reading("monthly_net_price").value, expected)
+        h = replace(BASE, retail=(replace(RETAIL, markup_sek_kwh=None),))
+        self.assertIsNone(current_price(h, self.now, None, None).value)
+        self.assertIsNone(self.settle(h, dayrow(h)).reading("monthly_net_price").value)
+
+    def test_spot_uses_consumption_weights_and_temporal_tax(self):
+        h = replace(BASE, retail=(SPOT,))
+        month = self.settle(h, profile(h))
+        self.assertEqual(month.reading("monthly_gross_price").value, D("2.075"))
+        self.assertIsNone(current_price(h, self.now, month, None).value)
+        self.assertEqual(
+            current_price(BASE, self.now.replace(year=2027, month=1), None, None).value,
+            D("2.0775"),
         )

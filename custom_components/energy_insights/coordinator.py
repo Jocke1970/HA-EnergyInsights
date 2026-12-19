@@ -42,6 +42,7 @@ from .cost_engine import bounds
 from .cost_history import CostHistory
 from .cost_intervals import Interval, number
 from .dashboard import contract_details
+from .live_prices import LiveMonth
 from .tariffs import price_integral
 
 _LOGGER = logging.getLogger(__name__)
@@ -149,6 +150,8 @@ class EnergyInsightsData:
     agreement: dict[str, Any] | None = None
     current_month: str | None = None
     energy_as_of: str | None = None
+    live_month: LiveMonth | None = None
+    live_issues: tuple[str, ...] = ()
 
 
 def _history_start(value: str) -> datetime:
@@ -1152,8 +1155,6 @@ class EnergyInsightsCoordinator(DataUpdateCoordinator[EnergyInsightsData]):
                 if nordpool_records is not None
                 else (None, {})
             )
-        if self._costs and end < dt_util.as_utc(today_start_local):
-            await self._costs.async_capture_yesterday(now)
 
         agreement = None
         if CONF_CONTRACT_HISTORY in self.config_entry.data:
@@ -1165,9 +1166,23 @@ class EnergyInsightsCoordinator(DataUpdateCoordinator[EnergyInsightsData]):
                 agreement = contract_details(contracts, last_day)
             except ValueError:
                 _LOGGER.warning("Unable to read dated contract information")
-        cost = months = None
+        cost = months = live_month = None
+        live_issues = ()
         if self._costs:
+            # Load MTD once when the selected period is historical. This
+            # also captures yesterday. Read the selected period last so its
+            # diagnostics and history remain scoped to the dashboard.
+            historical = end < dt_util.as_utc(now)
+            if historical:
+                live = await self._costs.async_period(
+                    dt_util.as_utc(month_start_local), dt_util.as_utc(now), now
+                )
+                live_month = self._costs.live_month
+                live_issues = tuple(live.get("issues", ()))
             cost = await self._costs.async_period(start, end, now)
+            if not historical:
+                live_month = self._costs.live_month
+                live_issues = tuple(cost.get("issues", ()))
             if "cost_history_unavailable" not in cost.get("issues", ()):
                 try:
                     months = await self._costs.async_months(
@@ -1267,6 +1282,8 @@ class EnergyInsightsCoordinator(DataUpdateCoordinator[EnergyInsightsData]):
             ),
             monthly_history=monthly_history,
             calculated_cost=cost,
+            live_month=live_month,
+            live_issues=live_issues,
             price_recovery=self._costs.diagnostics if self._costs else None,
             cost_history=months,
             agreement=agreement,

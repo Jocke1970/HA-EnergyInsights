@@ -1,20 +1,39 @@
-# Development handoff — 2026.12.0b10
+# Development handoff — 2026.12.0b11
 
-The current HACS prerelease is [v2026.12.0b9](https://github.com/Jocke1970/HA-EnergyInsights/releases/tag/v2026.12.0b9) at `46bc236`. **Keep the legacy files and original CSV. Leave the legacy automation off.**
+The current HACS prerelease is [v2026.12.0b10](https://github.com/Jocke1970/HA-EnergyInsights/releases/tag/v2026.12.0b10) at `5bf6e26`. b11 is development only. **Keep the legacy files and original CSV. Leave the legacy automation off.**
 
-## b10 development and remaining checks
+## b11 price and cost sensors
 
-The maintainer's raw readings rose across midnight without a visible reset or unavailable state. The nearest readings straddled midnight by several minutes. They do not establish the statistics at the gap boundaries. The synthetic b9 replay below isolates one mechanism. The live cause still needs the [read-only Recorder check](COST_ENGINE.md#read-only-recorder-check).
+- [Five opt-in entities](COST_ENGINE.md#price-and-cost-sensors) use one current-month settlement. A historical selection reads current evidence first, then restores the selected dashboard view. Check the current gross price on live spot updates and local tariff changes. Check the same five IDs after a restart and when switching periods.
+- On a separately approved HACS build, compare monthly cost and forecast to the current-period CE report at the same cutoff. Check zero usage, a negative price, a missing input, the local month reset and repricing. Measure Pi processing time, Recorder queries and writes with current, historical and year selections. Verify the archive remains active and revisions survive.
+- Keep the live icon, both languages, mobile layout, quality details and area tooltip checks open. Preserve the [first live monthly close](#first-live-monthly-close), backup, external writers, invoice reconciliation and all other outstanding work.
 
-- On a separately approved HACS build, reopen December. Check `price_recovery.energy_recovery`, unresolved `energy_gaps`, price origins, the cutoff and the CE amount against the bill. A successful bridge requires agreement between meter state and cumulative sum, with `energy_split` for estimated timing. Do not edit the agreements to close a gap.
-- Inspect November's stored day count before selecting that month. The rollover-only fixture produces 3.33% from one day. Selecting November with complete data raises coverage to 100%. The live ledger and retained November statistics have not been inspected. Use explicit recalculation for a new revision if required.
-- Verify the local icon in light and dark HA themes, the Swedish and English quality section, compact intervals and the area tooltip. Check persistence after restart, Pi calculation time, Recorder load and unchanged archive status. Keep all earlier verification items open, including the first actual monthly write.
+## b10 runtime verification
+
+The maintainer supplied these observations from the published b10 installation. Both periods had 100% energy, price and matched coverage, equal measured and billed usage, no missing terms or issues, and zero finalized days. Both costs were estimated under the tenant agreement. Invoice reconciliation remains open.
+
+| Observation | November 2026 | December 2026 to date |
+|---|---:|---:|
+| Exclusive cutoff, local UTC+01:00 | Dec 1 00:00 | Dec 15 23:10 |
+| Revision | 2 | 1 |
+| Measured and billed kWh | 274.13 | 158.29 |
+| Net area price, SEK/kWh | 1.851327 | 1.818224 |
+| Gross average and marginal, SEK/kWh | 3.352284 | 3.310905 |
+| Net marginal, SEK/kWh | 2.681827 | 2.648724 |
+| Net, VAT, gross in SEK | 735.17 + 183.79 = 918.96 | 419.27 + 104.81 = 524.08 |
+| Gross forecast in SEK | None | 1060.25 from 14 completed days |
+| Variable fee | `invoiced` | `carried_invoiced` |
+| Recovered energy in kWh | 0 | 0.210000000006 |
+
+The [read-only Recorder check](COST_ENGINE.md#read-only-recorder-check) confirmed that both the five-minute and hourly rows ending at midnight on December 10 were absent. This removed both adjacent increments. The cumulative differences agreed within tolerance with unchanged reset markers. b10 recovered the 23:55–00:05 span once via `recorder_sum_delta`, with estimated timing. November had only `monthly_average_spot` as an estimate reason. December also had `energy_split` and `variable_carried`.
+
+The earlier 3.33% November display is reproducible with a single saved rollover day. The full November result is now verified. The exact contents of the earlier sparse ledger remain unknown. The regression suite reconstructs the observed financial results using synthetic statistics and prices. It stores no raw household meter series.
 
 ## b9 runtime verification
 
 The maintainer approved price recovery for the current December period. Two service calls provided 100% price coverage (93.79% daily, 6.21% hourly). The net monthly average was 1.81974 SEK/kWh. Contracts and VAT settings were preserved. Archiving was active without errors. No required terms were missing. The only reported issue was `energy_gap` at 99.95% energy coverage.
 
-The reported gap runs from 2026-12-09 23:55 through 2026-12-10 00:05 local time (UTC+01:00). In a synthetic replay, omitting the five-minute and hourly cumulative sums ending at midnight reproduced this exact ten-minute gap. Restoring the hourly sum alone restored coverage without duplicate energy. The replay does not establish which live readings were available. The live Recorder sums remain unverified.
+The reported gap runs from 2026-12-09 23:55 through 2026-12-10 00:05 local time (UTC+01:00). In a synthetic replay, omitting the five-minute and hourly cumulative sums ending at midnight reproduced this exact ten-minute gap. Restoring the hourly sum alone restored coverage without duplicate energy. The maintainer subsequently confirmed the missing Recorder rows in b10.
 
 ## b8 runtime verification
 
@@ -27,7 +46,7 @@ The maintainer obtained HTTP 200 from `nordpool.daily` and `nordpool.monthly` fo
 Reproduction on unmodified b8 showed zero CE service calls with a separate retail sensor and partial Recorder history. The coordinator populated extrema only for `price_net`. Registry and config entry lookup were mandatory there. The ledger required the same entity and a compatible full-day integral, including the selected sensor VAT basis when explicit. No direct recovery existed for the contract sensor. The specific registry binding and contents of the live cache have not been inspected.
 
 - On an approved HACS build, open November and December without changing the agreements. Inspect `calculated_cost` and [`price_recovery`](COST_ENGINE.md#historical-price-recovery). Check daily source coverage, elapsed intervals, VAT once and the Recorder cutoff. Compare amounts to the private bill only if energy coverage is complete.
-- Inspect `energy_gaps.periods` independently. Missing one cumulative reading in a synthetic five-minute series removed two adjacent increments when no complete hourly replacement existed. This reproduces a failure mode. The cause of the live 0.05 percentage-point shortfall is unknown. Compare the meter sums on both sides, hourly coverage and the final flushed bucket.
+- Inspect `energy_gaps.periods` independently. Missing one cumulative reading in a synthetic five-minute series removed two adjacent increments when no complete hourly replacement existed. This reproduces a failure mode. The b10 evidence above resolves this specific 0.05 percentage-point shortfall.
 - Reopen after restart. Check ledger reuse, previous revisions, unchanged fee inputs, archive diagnostics, time spent and Recorder load. Keep the [first live monthly close](#first-live-monthly-close), external backup, other writers and earlier technical debt open.
 
 ## b7 runtime verification
@@ -153,7 +172,7 @@ node --check custom_components/energy_insights/frontend/energy-insights-card.js
 node --test tests/test_card.mjs
 ```
 
-Local checks passed for 80 standalone Python tests, 93 HA tests and 18 card tests (176 existing and 15 new), plus compilation, JSON, JavaScript syntax and version synchronization. HA tests use real config entry storage in a temporary directory, with platform setup and scheduled reload mocked. Recorder statistics, prices and meter readings are synthetic. Reload tests use fresh Store instances. Card tests use simulated entity states and events.
+Local checks passed for 87 standalone Python tests, 100 HA tests and 18 card tests (191 existing and 14 new), plus compilation, JSON, JavaScript syntax and version synchronization. HA tests use real config entry storage in a temporary directory, with scheduled reload mocked. The sensor tests also add all five entities to the HA entity platform and registry in both languages. Recorder statistics, prices and meter readings are synthetic. Reload tests use fresh Store instances. Card tests use simulated entity states and events.
 
 The separate browser job runs `python tests/browser/check_layout.py <screenshot-directory>` with Playwright and local Chrome or Chromium. It exercises 300, 360, 400, 450, 480, 500, 520, 600 and 880 px in light and dark themes for all four modes. It retains 72 baseline and 36 advanced combinations covering both languages, themes and all nine widths. Advanced fixtures also exercise the two VAT labels. Another 72 b10 combinations cover incomplete and recovered data in both languages and themes. It checks sizing, four visible months from 480 px, 18-month scrolling, independent offsets after a sensor refresh, keyboard interaction and open sections. The CI artifact `card-screenshots` contains 500 px examples from synthetic states and mock icons. This dependency is for tests only.
 

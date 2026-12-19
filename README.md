@@ -2,8 +2,8 @@
 
 Home Assistant integration for advanced electricity usage, cost and historical energy insights.
 
-> **Development version** `2026.12.0b10` (unreleased)<br>
-> **HACS beta** `2026.12.0b9`<br>
+> **Development version** `2026.12.0b11` (unreleased)<br>
+> **HACS beta** `2026.12.0b10`<br>
 > **Latest stable:** **2026.10.0 / v2026.10.0**
 
 ## Goal
@@ -56,6 +56,22 @@ Enable **Cost engine** in setup or reconfiguration to calculate supplier charges
 Select **Energy tax** to choose ordinary, reduced or manual rates. For monthly variable contracts, record a preliminary or invoiced monthly rate separately. Missing data prevents a complete total. See [Cost engine](docs/COST_ENGINE.md) for units, billing rules, the source inventory, tax references, quality and correction steps.
 
 Open **Contracts & data quality** for separate Recorder and Cost Engine status, price and meter coverage, and local gap times. [Energy gap recovery](docs/COST_ENGINE.md#energy-gap-recovery) can verify a missing cumulative difference and mark its timing as estimated when a common tariff applies. A sparse history tooltip shows the number of saved days. Select the historical month to load available evidence.
+
+## Price and cost sensors
+
+Enabling the cost engine adds five sensors to the Energy Insights device. They follow the current local month even when the dashboard shows a different month or year.
+
+| Default entity ID | Value |
+|---|---|
+| `sensor.energy_insights_current_gross_price` | Current variable price including VAT, SEK/kWh |
+| `sensor.energy_insights_monthly_gross_price` | Month-to-date variable price including VAT, SEK/kWh |
+| `sensor.energy_insights_monthly_net_price` | Month-to-date variable price excluding VAT, SEK/kWh |
+| `sensor.energy_insights_monthly_cost` | Accrued gross cost including allocated fees, SEK |
+| `sensor.energy_insights_monthly_forecast` | Projected gross cost for the full month, SEK |
+
+The three prices exclude subscriptions and demand charges. They already include the contracted share of metered energy. Multiply watts divided by 1000 by the current gross price for SEK per hour. Multiply an external meter's month-to-date kWh by the monthly gross price for an updated estimate in SEK. For an individual spot or time-window tariff the result depends on the load profile.
+
+See [sensor calculations and examples](docs/COST_ENGINE.md#price-and-cost-sensors) for the price basis, missing inputs and safe use in templates.
 
 ## Contract history
 

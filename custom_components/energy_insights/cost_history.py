@@ -21,7 +21,7 @@ from .const import (
     DOMAIN,
 )
 from .contracts import ContractHistory, PriceModel, active_on
-from .cost_engine import bounds, calculate_day, month_fees, summarize
+from .cost_engine import bounds, calculate_day, summarize
 from .cost_intervals import (
     number,
     preferred_intervals,
@@ -30,6 +30,7 @@ from .cost_intervals import (
 )
 from .dashboard import archived_months, month_summary
 from .energy_recovery import recover_energy
+from .live_prices import LiveMonth
 from .price_recovery import PriceRecovery
 from .tariffs import RAW_ORIGINS, area_sources, compatible_price
 
@@ -264,6 +265,7 @@ class CostHistory:
         self._archive = []
         self._current = None
         self._last_bucket = None
+        self.live_month: LiveMonth | None = None
 
     async def async_months(self, now, history_start):
         """Return monthly presentation data without reading Recorder or writing storage."""
@@ -391,11 +393,13 @@ class CostHistory:
 
     async def async_period(self, start, end, now):
         """Use completed five-minute buckets, allowing Recorder one bucket to flush."""
+        self.live_month = None
         self.recovery.reset()
         self.diagnostics = None
         try:
             return await self._period(start, end, now)
         except Exception:
+            self.live_month = None
             _LOGGER.exception("Cost history unavailable, preserving external cost data")
             return {
                 "status": "incomplete",
@@ -527,12 +531,26 @@ class CostHistory:
         ]
         month = first.replace(day=1) == last.replace(day=1)
         is_current = month and first == today.replace(day=1)
-        result = summarize(
-            selected,
-            full_month_fixed=month_fees(history, first) if is_current else None,
-            forecast_days=monthrange(first.year, first.month)[1]
-            if is_current
-            else None,
+        # The current year already contains all MTD evidence. Settle just
+        # those days for the sensors, without another Recorder query.
+        first_of_month = today.replace(day=1)
+        if last >= first_of_month and first <= first_of_month:
+            month_start = bounds(first_of_month, tz)[0]
+            mtd = selected[-last.day :]
+            self.live_month = LiveMonth.from_days(
+                history, mtd, now, cutoff, revision=revisions.get(month_key, 0)
+            )
+            self._current = month_summary(
+                month_key,
+                mtd,
+                last.day,
+                cutoff - month_start,
+                summary=self.live_month.report,
+            )
+        result = (
+            self.live_month.report.copy()
+            if is_current and self.live_month
+            else summarize(selected)
         )
         if (
             month
@@ -542,13 +560,6 @@ class CostHistory:
             and selected[-1]["closed"]
         ):
             result["full_month_fixed_gross_sek"] = result["fixed_gross_sek"]
-        # Include today's transient increment only when this query covers MTD.
-        first_of_month = today.replace(day=1)
-        if last >= first_of_month and first <= first_of_month:
-            month_start = bounds(first_of_month, tz)[0]
-            self._current = month_summary(
-                month_key, selected[-last.day :], last.day, cutoff - month_start
-            )
         for day in dates:
             if (
                 day >= first

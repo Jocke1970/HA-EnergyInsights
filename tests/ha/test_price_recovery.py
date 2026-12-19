@@ -115,7 +115,7 @@ def terms():
     return history.to_dict()
 
 
-class RecoveryTests(unittest.IsolatedAsyncioTestCase):
+class RecoveryFixture(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         temp = TemporaryDirectory()
         self.addCleanup(temp.cleanup)
@@ -166,6 +166,8 @@ class RecoveryTests(unittest.IsolatedAsyncioTestCase):
         )
         return ledger
 
+
+class RecoveryTests(RecoveryFixture):
     async def test_november_full_recovery_and_persistent_revision(self):
         self.responses["daily"] = daily(NOV, [1850] * 29 + [1889.82])
         self.responses["daily"]["multiAreaMonthlyAggregates"][0]["averagePerArea"][

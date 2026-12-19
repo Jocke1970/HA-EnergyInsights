@@ -1,4 +1,4 @@
-# Electricity costs in 2026.12.0b10
+# Electricity costs in 2026.12.0b11
 
 ## Enabling the calculation
 
@@ -212,6 +212,60 @@ Monthly fees accrue once for each local calendar day included, including an in-p
 | `issues`, `missing`, `estimates`, `monthly_rate_status` | Measurement gaps, missing terms, estimate reasons and monthly price provenance |
 | `tariff_versions`, `finalized_days`, `revisions` | Applied start dates, rate and source references, immutable days and correction revisions |
 | `forecast_month_sek`, `forecast_status`, `forecast_completed_days` | Provisional current-month projection and sample size |
+
+## Price and cost sensors
+
+These entities are registered with **Cost engine** enabled. Their default IDs use the prefix `sensor.energy_insights_`. The device, language-independent unique IDs and entity registry preserve user renames across reloads. Changing the dashboard period leaves the sensor period on the current local month.
+
+| ID suffix | Unit | HA state class | Calculation |
+|---|---|---|---|
+| `current_gross_price` | SEK/kWh | `measurement` | Gross charge for one additional measured kWh at the current local time |
+| `monthly_gross_price` | SEK/kWh | `measurement` | Accrued variable cost including VAT divided by measured kWh |
+| `monthly_net_price` | SEK/kWh | `measurement` | The same variable cost excluding VAT divided by measured kWh |
+| `monthly_cost` | SEK | `total` | CE gross total through the Recorder cutoff, including accrued fixed and demand charges |
+| `monthly_forecast` | SEK | None | CE full-month gross forecast from completed days and scheduled fees |
+
+The monetary total can decrease with negative prices and corrections. Its `last_reset` is local midnight on the first day of the month. A forecast is a changing projection. Assigning a cumulative state class to it would let consumers sum changes in a prediction. HA permits only `total` for monetary statistics.
+
+### Current and average prices
+
+All three prices exclude fixed and demand charges. The net components are supply, signed markup, separate variable retail charges, transfer and energy tax. Apply the agreed energy share once to the metered consumption and household VAT once to the net sum. Use the unrounded Decimal amounts before displaying rates to six decimals. For a 50% share and a gross tariff of 2 SEK per billed kWh, one additional metered kWh costs 1 SEK. The card retains its existing amounts per **billed** kWh.
+
+- **Individual spot** uses the live state of the contract price entity for the current rate, including its unit and separate sensor VAT basis. State changes trigger a local update. The monthly price uses the ledger's matched consumption and prices.
+- **Fixed price** uses the active contract. **Monthly variable** requires a preliminary or invoiced monthly rate. Either monthly model respects applicable invoice overrides. The automatic monthly spot model otherwise uses the elapsed, time-weighted area mean, with service data already net. A change to this mean revalues earlier usage under that price in the month.
+- The current price uses the active transfer window, calendar exclusions, tax and billing agreement. Hourly local updates cover tariff boundaries. The monthly prices use the actual variable amounts accrued under each dated agreement and time window. They follow the reference meter's consumption profile, which can differ from an appliance's profile.
+
+A missing price input produces `unknown`. An explicit zero or a negative price is valid. Without positive measured kWh there is no monthly unit price. An energy gap can leave the current tariff usable while the monthly amounts are unknown. Missing fixed fees may block a total without blocking the variable price. A forecast needs at least one completed day and known scheduled fees. Failed coordinator refreshes make the entities unavailable. No legacy cost is substituted.
+
+### Shared data and diagnostics
+
+The coordinator reuses the current month or the current year's month-to-date rows. For historical selections it calculates one shared current month before loading the selected period, preserving dashboard diagnostics. The same ledger, price cache, revisions and Recorder cutoff apply. No entity reads Recorder or calls a Nord Pool service. The spot listener reads the HA state machine. At rollover the previous month's values expire while new Recorder evidence is pending.
+
+Inspect `status`, `month`, `calculated_at`, `price_basis`, `vat_included`, `tariff_versions`, `issues`, `missing` and `estimates`. Where applicable, `as_of` identifies the Recorder cutoff or live spot observation. Monthly entities include `cost_status`, `revision`, measured and billed kWh, recovered kWh, energy and matched coverage, price coverage by source, variable fee provenance and price models. The forecast adds `forecast_completed_days`. The current automatic price reports coverage for its own area source. Detailed diagnostics are excluded from Recorder attributes to limit writes.
+
+### External calculations
+
+Use the following expressions in separate Home Assistant template sensors. Replace the example input IDs with your own. For a running cost in SEK/h use this availability condition and state expression.
+
+```yaml
+availability: "{{ is_number(states('sensor.load_power_w')) and is_number(states('sensor.energy_insights_current_gross_price')) }}"
+state: >-
+  {{ (states('sensor.load_power_w') | float / 1000
+      * (states('sensor.energy_insights_current_gross_price') | float)) | round(4) }}
+```
+
+For an estimated month-to-date cost in SEK, use a local calendar-month energy meter. Recompute the whole product whenever either input changes. This reprices earlier consumption when the monthly price changes.
+
+```yaml
+availability: "{{ is_number(states('sensor.load_month_kwh')) and is_number(states('sensor.energy_insights_monthly_gross_price')) }}"
+state: >-
+  {{ (states('sensor.load_month_kwh') | float
+      * (states('sensor.energy_insights_monthly_gross_price') | float)) | round(2) }}
+```
+
+These estimates allocate usage already included in the reference meter. Adding them to the monthly bill would count that consumption twice.
+
+See the [b10 runtime reference values](HANDOFF.md#b10-runtime-verification) for the two observed periods.
 
 ## Dashboard data contract
 

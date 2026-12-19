@@ -1,6 +1,6 @@
 # Roadmap — full electricity cost engine
 
-HACS b9 passed the live price recovery checks for the current December period. Energy coverage is 99.95% with one ten-minute gap across midnight. The first live monthly write is pending. b10 retains the b4 layout and expanders.
+HACS b10 reached 100% energy, price and matched coverage for November and December to date. The first live monthly write is pending. b11 adds independent sensors on dev and retains the b4 layout and expanders.
 
 ## Scope and principles
 
@@ -109,7 +109,7 @@ Released through HACS at `46bc236`. See [b9 runtime verification](HANDOFF.md#b9-
 - [x] Report price coverage, rejected inputs, cache hits and missing time ranges. Keep energy gaps independent and preserve prior revisions.
 - [x] Test the anonymized November and December benchmarks, partial intervals, DST, year rollover, outages, restart and VAT.
 - [x] Verify [recovery diagnostics](COST_ENGINE.md#historical-price-recovery) on the live December period. Price coverage reached 100% with two calls. Verify retained agreements, VAT and active archiving.
-- [ ] Check November, restart, prior revisions and Pi load. Keep the first monthly close and all earlier outstanding checks open.
+- [ ] Check restart, prior revisions and Pi load. November coverage was confirmed in b10. Keep the first monthly close and all earlier outstanding checks open.
 
 ### b10 — Energy Gap Recovery & UI Diagnostics
 
@@ -117,7 +117,15 @@ Released through HACS at `46bc236`. See [b9 runtime verification](HANDOFF.md#b9-
 - [x] Verify cumulative sums against meter states and reset markers before day splitting. Conserve kWh and identify estimated timing. Block ambiguous month, tariff, spot and demand allocations.
 - [x] Reproduce November rollover coverage of 3.33% with one stored day. Test selection, revision retention and restart.
 - [x] Separate Recorder, price, energy and CE diagnostics in both languages. Add the supported local integration icon and test 72 additional browser combinations.
-- [ ] Compare live statistics with the [read-only command](COST_ENGINE.md#read-only-recorder-check). Verify December and November, persistence, icon and diagnostics on an approved beta. Keep Pi load, billing and all earlier outstanding checks open.
+- [x] Confirm missing statistics and recovery of 0.210 kWh at midnight. Record [November and December runtime results](HANDOFF.md#b10-runtime-verification), including the carried variable fee and forecast.
+- [ ] Verify persistence, icon and diagnostics on the live installation. Keep Pi load, billing and all earlier outstanding checks open.
+
+### b11 — Price & Cost Sensors
+
+- [x] Add [five opt-in price and cost sensors](COST_ENGINE.md#price-and-cost-sensors) with stable IDs and localized names.
+- [x] Share the current local month across period selections and use the active contract and transfer window for the current price. Keep subscription and demand fees out of all three kWh prices.
+- [x] Verify the b10 financial references, negative prices, repricing, allocation, rollover, restart, missing data and HA registry behavior.
+- [ ] On an approved HACS build verify live spot updates, period independence, external calculations and restart. Measure Pi load and Recorder writes. Preserve the December close on 2027-01-01 at or after 01:00 local time.
 
 ### Stable — after verification
 - [ ] Obtain maintainer approval after runtime, persistence, performance, billing and migration checks.

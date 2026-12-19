@@ -30,7 +30,7 @@ def contract_details(history, day):
     return None
 
 
-def month_summary(month, rows, expected_days, seconds):
+def month_summary(month, rows, expected_days, seconds, *, summary=None):
     """Never claim a complete month for a partial ledger, even if each day is exact."""
     valid = (
         len(rows) == expected_days and sum(row["seconds"] for row in rows) == seconds
@@ -48,7 +48,8 @@ def month_summary(month, rows, expected_days, seconds):
                 100 * sum(r["matched_seconds"] for r in rows) / seconds, 2
             ),
         }
-    summary = summarize(rows)
+    if summary is None:
+        summary = summarize(rows)
     item = {
         key: summary[key]
         for key in ("status", "coverage_percent", "energy_coverage_percent")

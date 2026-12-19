@@ -93,7 +93,7 @@ def in_season(grid, day):
     }
 
 
-def _eligible(grid, day, hour):
+def in_window(grid, day, hour):
     if not in_season(grid, day) or (grid.weekdays_only and day.weekday() >= 5):
         return False
     if grid.excluded_dates and day.isoformat() in {
@@ -129,7 +129,7 @@ def grid_facts(grid, day, tz, start, end, energy, *, demand, missing, issues):
     slots = {
         s: [D(0), 0]
         for s in range(start, end, step)
-        if _eligible(grid, day, datetime.fromtimestamp(s, tz).hour)
+        if in_window(grid, day, datetime.fromtimestamp(s, tz).hour)
     }
     inside = D(0)
     for i in energy:

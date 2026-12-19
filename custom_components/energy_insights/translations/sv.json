@@ -270,6 +270,21 @@
       }
     },
     "sensor": {
+      "current_gross_price": {
+        "name": "Aktuellt rörligt bruttopris"
+      },
+      "monthly_gross_price": {
+        "name": "Månadens rörliga bruttopris"
+      },
+      "monthly_net_price": {
+        "name": "Månadens rörliga nettopris"
+      },
+      "monthly_cost": {
+        "name": "Månadskostnad"
+      },
+      "monthly_forecast": {
+        "name": "Kostnadsprognos för månaden"
+      },
       "statistics": {
         "name": "Statistik"
       }

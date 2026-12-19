@@ -270,6 +270,21 @@
       }
     },
     "sensor": {
+      "current_gross_price": {
+        "name": "Current variable gross price"
+      },
+      "monthly_gross_price": {
+        "name": "Monthly variable gross price"
+      },
+      "monthly_net_price": {
+        "name": "Monthly variable net price"
+      },
+      "monthly_cost": {
+        "name": "Monthly cost"
+      },
+      "monthly_forecast": {
+        "name": "Monthly cost forecast"
+      },
       "statistics": {
         "name": "Statistics"
       }
