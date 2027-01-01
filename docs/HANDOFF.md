@@ -1,14 +1,25 @@
 # Development handoff — 2027.1.0b2
 
-Development only. [b1](https://github.com/Jocke1970/HA-EnergyInsights/releases/tag/v2027.1.0b1) is the published prerelease. Keep the automation and script off. Retain the independent tracker, utility meters, original CSV, active CSV and backups.
+[2027.1.0b2](https://github.com/Jocke1970/HA-EnergyInsights/releases/tag/v2027.1.0b2) is the published HACS prerelease at `f24c433`. Main remains stable. Keep the automation and script off. Retain the independent tracker, utility meters, original CSV, active CSV and backups.
 
 ## December recovery
 
 The maintainer verified b1 on the Pi. December energy, gross and net cumulative differences matched all three utility readings at the January 1 local reset. The December 9 23:00 hour has no surviving five-minute records. The maximum day was December 13 at 15.38 kWh. The minimum remains uncertain. The separate tracker observed 3150 W at December 31 18:00. Recorder power coverage was incomplete. No complete CSV row was established.
 
-After separate approval and HACS installation, check [partial archive diagnostics](ARCHIVE.md#8-partiellt-bokslut-i-202710b2) while December last_period readings are available. Confirm one saved month, correct sources and missing fields, unchanged CSV prefix and backups, restart persistence and subsequent January processing. Inspect tracker agreement, both languages, narrow screens and the five price and cost sensors. Verify raw meter freshness, calibration, signed adjustments, reset and persistence independently. Retain the first complete append checks below for the next eligible month.
+The first complete CSV append remains open. See [b2 runtime verification](#202710b2-runtime-verification) and the [partial archive diagnostics](ARCHIVE.md#8-partiellt-bokslut-i-202710b2).
 
-Local validation passed with 92 standalone, 110 HA and 19 card tests, plus 216 Chromium combinations, compilation, JSON, JavaScript and four matching versions. Tests use synthetic time series. A separate local run supplied the observed three deltas through EI_REFERENCE_DELTAS in energy, gross, net order. Keep private amounts out of Git. The tests exercise interrupted promotion on both sides of the CSV commit. They do not establish b2 runtime behavior on the Pi.
+Local validation passed with 92 standalone, 110 HA and 19 card tests, plus 216 Chromium combinations, compilation, JSON, JavaScript and four matching versions. Tests use synthetic time series. A separate local run supplied the observed three deltas through EI_REFERENCE_DELTAS in energy, gross, net order. Keep private amounts out of Git. The tests exercise interrupted promotion on both sides of the CSV commit. They do not establish b2 runtime behavior on the Pi; see the subsequent live checks below.
+
+## 2027.1.0b2 runtime verification
+
+On 2027-01-01 the maintainer installed the published HACS beta on the Pi and restarted HA. The first refresh reported `legacy_not_stopped`. Both legacy writers were subsequently confirmed off with zero running instances. A manual `homeassistant.update_entity` refresh of `sensor.energy_insights_statistik` succeeded without enabling either writer. Startup ordering is a plausible explanation, not a proven cause.
+
+- Archive status became `partial`, with exactly one partial month (2026-12), three complete CSV months (2026-09 through 2026-11), zero pending months, no blocked months and no error. Migration remained verified. The same diagnostics were observed after another HA restart.
+- All three cumulative differences matched the previous utility-meter readings; energy, legacy gross/net and meter endpoints were verified. The highest day was established by the bounds check; the lowest day and price extrema remained unknown. Available hourly coverage was 744/745 cumulative points and 743/744 power points. The existing tracker passed the Recorder cross-check and its peak was explicitly marked observed, not a proven full-coverage maximum. No missing statistics were fabricated.
+- A read-only `cmp -s` check confirmed the original and active CSVs were byte-identical and each remained 756 bytes. The full baseline SHA-256 and backup files were not rechecked during this b2 session. No new CSV row was written; `last_month` remained November and `month_count` remained 3.
+- Live meter calibration was reported successful using the physical meter reference: a positive offset was applied in `sensor.energy_insights_calibrated_meter`, with the original entity retained. The calibration history had one record. After restart the offset and single record persisted, and subsequent raw and calibrated readings increased by the same increment. Exact private meter readings and settlement amounts remain outside Git. Negative correction, reset, and independent verification of unchanged consumption/cost totals remain open.
+
+Leave b2 in ordinary operation. Keep the legacy automation and script off; retain the tracker, utility meters, CSVs and backups. Next scheduled close: January 2027 on **2027-02-01, no earlier than 01:00 HA local time**. Verify the first complete append if the evidence qualifies and confirm December's partial record does not block January. Visual checks (including unknown values, tracker label and both languages), backup verification, external writer audit, cost/price sensor behavior, invoice reconciliation and Pi/Recorder load remain open. No legacy retirement or stable promotion yet.
 
 ## b11 price and cost sensors
 
@@ -109,7 +120,7 @@ The September boundary flag remains in the historical data. No months were pendi
 
 ### First live monthly close
 
-The first scheduled attempt to archive December 2026 can run **no earlier than 2027-01-01 at 01:00 HA local time**. At the first successful refresh, check for exactly one `2026-12` row, `last_month` of `2026-12`, `month_count` of 4 and matching `last_write` and `last_success` diagnostics. Compare the first 756 bytes of the destination with the original and reconcile the new row against the meters and legacy calculation without running the old writer. Verify that subsequent refreshes and a restart create no duplicates.
+December's first scheduled close on 2027-01-01 was blocked by incomplete Recorder statistics; the published b2 then saved it as a partial record. See [live verification](#202710b2-runtime-verification). The next ordinary attempt is for January 2027 on **2027-02-01, no earlier than 01:00 HA local time**. If the evidence qualifies for a complete append and December remains partial, expect exactly one new `2027-01` CSV row, `last_month` of `2027-01`, `month_count` of 4 and matching `last_write` and `last_success` diagnostics. Compare the first 756 bytes of the destination with the original and reconcile the new row against the meters and legacy calculation without running the old writer. Verify the December record survives and subsequent refreshes and a restart create no duplicates. If evidence is insufficient, retain explicit partial/blocked diagnostics rather than forcing a write.
 
 A full external Home Assistant backup, the status of other external writers and Recorder load on the Pi remain unconfirmed. Keep the original and all legacy files through verification of the first close. Review dependencies before considering any retirement.
 
