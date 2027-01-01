@@ -2,7 +2,7 @@
 
 import asyncio
 import logging
-from datetime import datetime
+from datetime import UTC, datetime
 from functools import partial
 from pathlib import Path
 
@@ -13,7 +13,14 @@ from homeassistant.util.unit_conversion import EnergyConverter, PowerConverter
 
 from .archive_csv import parse
 from .archive_files import ArchiveError, ArchiveFiles, checksum
-from .archive_month import TOTALS, boundaries, format_month, missing_months, next_month
+from .archive_month import (
+    TOTALS,
+    boundaries,
+    format_month,
+    missing_hours,
+    missing_months,
+    next_month,
+)
 from .const import (
     CONF_COST_GROSS_TOTAL,
     CONF_COST_NET_TOTAL,
@@ -75,6 +82,7 @@ class MonthlyArchive:
         self.checked = None
         self.attempt_day = None
         self.failed = {}
+        self.recovery = {}
         self.error = None
         self.pending_count = None
 
@@ -110,6 +118,7 @@ class MonthlyArchive:
             "historical_boundary_months": state.get("boundary_months", []),
             "review_months": state.get("review", []),
             "error": self.error,
+            "recovery": self.recovery,
             "incomplete": dict(list(self.failed.items())[:5]),
         }
 
@@ -283,6 +292,7 @@ class MonthlyArchive:
         )
         factor = None
         for field, entity in sources.items():
+            self.recovery["checking_entity"] = entity
             meta = metadata[entity][1] if entity in metadata else {}
             unit = meta.get("unit_of_measurement")
             if field == "price":
@@ -303,16 +313,37 @@ class MonthlyArchive:
                     raise ArchiveError("unknown_unit")
             elif unit not in ("SEK", "kr"):
                 raise ArchiveError("unknown_unit")
+        self.recovery.pop("checking_entity", None)
         statistics = await self.statistics(
             ids,
             *boundaries(month),
             "hour",
-            {"sum", "state", "mean", "max", "min"},
+            {"sum", "state", "mean", "max", "min", "last_reset"},
             {"energy": "kWh", "power": "kW"},
         )
+        gaps = {
+            entity: missing
+            for _, entity, expected, missing in missing_hours(
+                month, statistics, sources
+            )
+            if missing
+        }
+        fine = {}
+        if gaps and statistics:
+            times = set().union(*gaps.values())
+            fine = await self.statistics(
+                set(gaps),
+                datetime.fromtimestamp(min(times) - 300, UTC),
+                datetime.fromtimestamp(max(times) + 7200, UTC),
+                "5minute",
+                {"sum", "state", "max", "last_reset"},
+                {"energy": "kWh", "power": "kW"},
+            )
         peak = self.hass.states.get("sensor.el_toppeffekt_manadsarkiv")
         context = {
             "factor": factor,
+            "fine": fine,
+            "report": self.recovery["series"],
             "tracker": dict(peak.attributes) if peak else {},
             "previous": self._previous(month, now),
             "cache": cache or {},
@@ -357,6 +388,7 @@ class MonthlyArchive:
         for key, month in pending:
             if key in self.failed:
                 continue
+            self.recovery = {"month": key, "series": {}}
             review = self.state.get("review", [])
             try:
                 if key in review and len(self._previous(month, now)) != len(TOTALS):
@@ -374,12 +406,15 @@ class MonthlyArchive:
             except ArchiveError as exc:
                 if str(exc) == "utility_mismatch" and key not in review:
                     await self._save(review=[*review, key])
+                self.recovery["blocked"] = str(exc)
                 self.failed[key] = str(exc)
                 _LOGGER.warning("Monthly CSV archive deferred %s (%s)", key, exc)
                 break
             self._guard(self.state["automation"])
             digest = await self.hass.async_add_executor_job(checksum, updated)
             write = {"month": key, **quality}
+            if any(item["gaps"] for item in self.recovery["series"].values()):
+                write["recovery"] = self.recovery["series"]
             await self._save(
                 pending=digest,
                 pending_time=now.isoformat(),

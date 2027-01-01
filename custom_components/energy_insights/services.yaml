@@ -25,3 +25,15 @@ enable_archive:
       selector:
         boolean:
 disable_archive: {}
+
+calibrate_meter:
+  fields:
+    reference_kwh:
+      required: true
+      selector:
+        number:
+          min: 0
+          step: 0.001
+          mode: box
+          unit_of_measurement: kWh
+reset_calibration: {}

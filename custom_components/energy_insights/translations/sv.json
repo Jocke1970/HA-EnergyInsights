@@ -287,6 +287,9 @@
       },
       "statistics": {
         "name": "Statistik"
+      },
+      "calibrated_meter": {
+        "name": "Kalibrerad mätarställning"
       }
     }
   },
@@ -401,6 +404,20 @@
     "disable_archive": {
       "name": "Stäng av månadsarkivering",
       "description": "Stoppa Python-arkivering och behåll alla filer."
+    },
+    "calibrate_meter": {
+      "name": "Kalibrera mätare",
+      "description": "Spara skillnaden mot aktuell rå mätarställning.",
+      "fields": {
+        "reference_kwh": {
+          "name": "Fysisk mätarställning",
+          "description": "Ange aktuellt värde i kWh."
+        }
+      }
+    },
+    "reset_calibration": {
+      "name": "Återställ kalibrering",
+      "description": "Nollställ offset och behåll historiken."
     }
   },
   "exceptions": {
@@ -409,6 +426,9 @@
     },
     "archive_failed": {
       "message": "Arkivåtgärden misslyckades ({reason}). Kontrollera arkivdiagnostiken."
+    },
+    "calibration_failed": {
+      "message": "Kalibreringen misslyckades. Kontrollera mätarvärden, enhet och lagring."
     }
   }
 }

@@ -1,4 +1,4 @@
-const ENERGY_INSIGHTS_CARD_VERSION = "2026.12.0b11";
+const ENERGY_INSIGHTS_CARD_VERSION = "2027.1.0b1";
 
 // A dashboard may still use the old IDs after a registry migration, or vice versa.
 const ENERGY_INSIGHTS_ALIASES = {

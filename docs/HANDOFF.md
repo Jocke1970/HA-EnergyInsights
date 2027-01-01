@@ -1,6 +1,12 @@
-# Development handoff — 2026.12.0b11
+# Development handoff — 2027.1.0b1
 
-The current HACS prerelease is [v2026.12.0b10](https://github.com/Jocke1970/HA-EnergyInsights/releases/tag/v2026.12.0b10) at `5bf6e26`. b11 is development only. **Keep the legacy files and original CSV. Leave the legacy automation off.**
+Development only. [b11](https://github.com/Jocke1970/HA-EnergyInsights/releases/tag/v2026.12.0b11) is the published prerelease. Keep the legacy automation and script off and preserve both CSVs and backups.
+
+## December recovery
+
+The first close was incomplete on January 1. See [the retry procedure](ARCHIVE.md#7-automatisk-återställning-från-202710b1). After separate approval, check the last attempt on the Pi. Confirm actual meter continuity, resets and legacy totals before accepting any result. Missing power evidence keeps the month pending even if all differences agree. Do not edit CSV or Recorder. Compare the baseline below and check exactly one appended row after restart. Confirm calibration and reset persist without changing the configured raw entity or settlement.
+
+Local validation passed with 91 standalone, 103 Home Assistant 2026.12.2 and 18 card tests, plus 180 Chromium combinations, compilation, JSON, JavaScript and four matching versions. Synthetic tests reproduce the interval, counts and interrupted retry. The private observed endpoints were checked arithmetically only. Live Recorder continuity, retained short-term data and the first append remain unverified.
 
 ## b11 price and cost sensors
 

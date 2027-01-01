@@ -333,6 +333,20 @@ class LiveSensorTests(RecoveryFixture):
                         state.name,
                     )
                     self.assertEqual(state.attributes["status"], "estimated")
+                if lang == "en":
+                    self.hass.states.async_set(
+                        METER, "42", {"unit_of_measurement": "kWh"}
+                    )
+                    cal = coordinator.calibration
+                    await cal.apply(45)
+                    await platform.async_add_entities([cal.sensor])
+                    eid = "sensor.energy_insights_calibrated_meter"
+                    self.assertEqual(D(self.hass.states.get(eid).state), 45)
+                    self.hass.states.async_set(
+                        METER, "43", {"unit_of_measurement": "kWh"}
+                    )
+                    await self.hass.async_block_till_done()
+                    self.assertEqual(D(self.hass.states.get(eid).state), 46)
                 coordinator.last_update_success = False
                 coordinator.async_update_listeners()
                 self.assertEqual(
@@ -341,6 +355,24 @@ class LiveSensorTests(RecoveryFixture):
                 )
             finally:
                 await platform.async_reset()
+
+    async def test_calibration_leaves_settlement_and_five_sensors_unchanged(self):
+        coordinator, entities = await self.entities()
+        self.hass.states.async_set(METER, "100", {"unit_of_measurement": "kWh"})
+
+        def snapshot():
+            return (
+                coordinator.data.calculated_cost["measured_kwh"],
+                coordinator.data.calculated_cost["total_sek"],
+                {k: e.native_value for k, e in entities.items() if k != "statistics"},
+            )
+
+        before = snapshot()
+        self.assertEqual(len(before[-1]), 5)
+        for ref in (105, 97, None):
+            await coordinator.calibration.apply(ref)
+            coordinator.data = await coordinator._async_update_data()
+            self.assertEqual(snapshot(), before)
 
     async def test_cold_year_requires_only_one_ledger_read_and_no_prior_month_fallback(
         self,

@@ -1,4 +1,4 @@
-# Electricity costs in 2026.12.0b11
+# Electricity costs in 2027.1.0b1
 
 ## Enabling the calculation
 
@@ -306,3 +306,9 @@ A correction covers each elapsed local month from the selected date through the 
 The engine can reuse raw Recorder price evidence for the same source and normalize it under the corrected VAT selection. It recomputes the weighted cost or monthly divisor from the active terms. An incompatible legacy sensor-basis integral can be replaced by validated net service evidence or Recorder. Missing compatible evidence leaves a gap. A change to the grid window, season or peak selection invalidates incompatible daily facts, even on the same effective date.
 
 For a separate manual recalculation without changing a saved version, choose **Recalculate an archived month** and any date in that month. Select that period to calculate from retained data. Backdated new terms do not silently replace finalized costs.
+
+## Calendar rollover and archive isolation
+
+The existing tax tests cover 31 December 2026 and 1 January 2027. Standard rates remain 0.360 and 0.362 SEK/kWh before VAT. Regional rates remain 0.264 and 0.266. Manual terms expire at year end.
+
+Archive recovery shares the counter consistency check with energy recovery. It consumes only legacy cost counters. It never uses estimated CE allocations or changes finalized revisions. Display calibration stores signed offsets separately and leaves the five independent price and cost sensors on their original inputs. See [calibration](../README.md#archive-recovery-and-meter-calibration).

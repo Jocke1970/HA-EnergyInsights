@@ -2,9 +2,19 @@
 
 Home Assistant integration for advanced electricity usage, cost and historical energy insights.
 
-> **Development version** `2026.12.0b11` (unreleased)<br>
-> **HACS beta** `2026.12.0b10`<br>
+> **Development version** `2027.1.0b1` (unreleased)<br>
+> **HACS beta** `2026.12.0b11`<br>
 > **Latest stable:** **2026.10.0 / v2026.10.0**
+
+## Archive recovery and meter calibration
+
+The enabled archive retries incomplete months automatically. Check `sensor.energy_insights_statistik` → `archive.recovery` for evidence and blockers. Keep legacy writers off. [Recovery and CSV checks](docs/ARCHIVE.md).
+
+For optional display calibration, open Developer Tools → Actions and run `energy_insights.calibrate_meter`. Enter the physical meter reading in kWh as `reference_kwh` while the configured raw sensor is current. The integration subtracts the raw reading at that instant. An unavailable or incompatible reading blocks calibration. Check the source timestamp yourself if updates have stopped.
+
+After calibration, `sensor.energy_insights_calibrated_meter` shows the raw reading plus the signed offset. Attributes include `raw_kwh`, `last_calibration` (UTC timestamp, source, reference, raw reading and offset) and `history_count`. Repeat to recalibrate. Run `energy_insights.reset_calibration` to return to raw display and retain the history in HA Store. A different source requires fresh calibration. Both actions require administrator rights.
+
+Keep the original energy entity configured for statistics and billing. The display has no state class. HA may retain ordinary display state history under its own recording settings. The integration never writes Recorder statistics or applies offsets to consumption, costs or CSV.
 
 ## Goal
 

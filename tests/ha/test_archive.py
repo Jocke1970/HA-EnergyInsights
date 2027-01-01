@@ -30,9 +30,11 @@ MIGRATE = CONFIRM
 
 
 def readings(ids, start, end, period, types, units):
+    if period == "5minute":
+        return {}
     return {
         key: [
-            {"start": t, "sum": i * factor, "state": 100 + 2 * i, "max": 3.55}
+            {"start": t, "sum": i * factor, "state": 100 + factor * i, "max": 3.55}
             for i, t in enumerate(
                 range(int(start.timestamp()), int(end.timestamp()), 3600)
             )
@@ -177,7 +179,7 @@ class ArchiveTests(unittest.IsolatedAsyncioTestCase):
             self.stats.await_args.args[3:],
             (
                 "hour",
-                {"sum", "state", "mean", "max", "min"},
+                {"sum", "state", "mean", "max", "min", "last_reset"},
                 {"energy": "kWh", "power": "kW"},
             ),
         )
@@ -463,6 +465,8 @@ class ArchiveTests(unittest.IsolatedAsyncioTestCase):
 
             def bad_data(*args, case=kind):
                 data = readings(*args)
+                if args[3] == "5minute":
+                    return data
                 if case == "power":
                     data["sensor.power"].pop(4)
                 elif case == "meter":
@@ -511,3 +515,95 @@ class ArchiveTests(unittest.IsolatedAsyncioTestCase):
                     action.get("fields", {}).keys(),
                     translated[key].get("fields", {}).keys(),
                 )
+
+    async def test_december_gap_retry_fine_data_and_interruption(self):
+        await self.enable()
+        month = FIRST.replace(month=12)
+        gap = int(month.replace(day=9, hour=23).timestamp())
+        data = readings(None, *boundaries(month), "hour", None, None)
+        fine = {}
+        for entity, rows in data.items():
+            row = rows.pop(216)
+            self.assertEqual(row["start"], gap)
+            fine[entity] = [dict(row, start=gap + i * 300) for i in range(12)]
+        fine["sensor.power"][7]["max"] = 6
+        self.stats.side_effect = [data, {}]
+        await self.archive.async_refresh(NOW)
+        report = self.archive.diagnostics["recovery"]["series"]
+        self.assertEqual(self.target.read_bytes(), ORIGINAL)
+        for key, info in report.items():
+            self.assertEqual(info["expected"], 744 if key == "power" else 745)
+            self.assertEqual(info["available"], info["expected"] - 1)
+            self.assertEqual(
+                info["gaps"],
+                [["2026-12-09T23:00:00+01:00", "2026-12-10T00:00:00+01:00"]],
+            )
+        self.assertEqual(report["energy_kwh"]["difference"], "1488")
+        self.assertEqual(report["cost_gross_sek"]["difference"], "-744")
+        self.assertEqual(report["energy_kwh"]["max_day"], "unknown")
+        self.assertEqual(report["power"]["status"], "unknown")
+        self.stats.side_effect = [data, fine, data, fine]
+        with patch.object(self.archive.files, "append", side_effect=OSError):
+            await self.archive.async_refresh(NOW + timedelta(days=1))
+        self.assertEqual(self.archive.diagnostics["status"], "error")
+        self.assertEqual(self.target.read_bytes(), ORIGINAL)
+        archive = self.restart()
+        await archive.async_refresh(NOW + timedelta(days=1))
+        raw = self.target.read_bytes()
+        self.assertTrue(raw.startswith(ORIGINAL + b"2026-12;1488.000;-744.00;"))
+        self.assertIn(b";6.000;2026-12-09 23:00;", raw)
+        self.assertEqual(len(raw.splitlines()[-1].split(b";")), 19)
+        self.assertEqual(self.source.read_bytes(), ORIGINAL)
+        self.assertEqual(
+            archive.diagnostics["last_write"]["recovery"]["power"]["method"], "5minute"
+        )
+        await self.restart().async_refresh(NOW + timedelta(days=2))
+        self.assertEqual(self.target.read_bytes(), raw)
+
+    async def test_calibration_actions_history_and_isolation(self):
+        from custom_components.energy_insights.calibration import (
+            Calibration,
+            register_calibration,
+        )
+
+        added = []
+        self.hass.config_entries = SimpleNamespace(async_entries=lambda _: [self.entry])
+        register_calibration(self.hass)
+        cal = Calibration(self.hass, self.entry, added.extend, None)
+        self.entry.runtime_data = SimpleNamespace(calibration=cal)
+
+        async def set_meter(value):
+            await self.hass.services.async_call(
+                "energy_insights",
+                "calibrate_meter",
+                {"reference_kwh": value},
+                blocking=True,
+            )
+
+        with self.assertRaises(ServiceValidationError):
+            await set_meter(12)
+        self.hass.states.async_set(
+            "sensor.meter", "10000", {"unit_of_measurement": "Wh"}
+        )
+        await set_meter(13.5)
+        sensor = added[0]
+        self.assertEqual(sensor.native_value, 13.5)
+        self.assertIsNone(sensor.state_class)
+        self.assertEqual(sensor.entity_id, "sensor.energy_insights_calibrated_meter")
+        self.assertEqual(self.hass.states.get("sensor.meter").state, "10000")
+        await set_meter(8)
+        self.hass.states.async_set("sensor.meter", "11", {"unit_of_measurement": "kWh"})
+        self.assertEqual(sensor.native_value, 9)
+        new = Calibration(self.hass, self.entry, added.extend, None)
+        await new.load()
+        self.assertEqual(new.history, cal.history)
+        self.assertEqual(new.sensor.native_value, 9)
+        self.assertEqual(len(new.history), 2)
+        self.entry.runtime_data.calibration = new
+        await self.hass.services.async_call(
+            "energy_insights", "reset_calibration", {}, blocking=True
+        )
+        self.assertEqual(new.sensor.native_value, 11)
+        self.assertEqual(len(new.history), 3)
+        self.assertEqual(self.source.read_bytes(), ORIGINAL)
+        self.stats.assert_not_awaited()

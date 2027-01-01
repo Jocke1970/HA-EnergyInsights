@@ -22,6 +22,7 @@ from homeassistant.helpers.update_coordinator import CoordinatorEntity
 from homeassistant.util import dt as dt_util
 
 from . import EnergyInsightsConfigEntry
+from .calibration import Calibration
 from .const import (
     CONF_CONTRACT_HISTORY,
     CONF_COST_ENGINE,
@@ -109,6 +110,10 @@ async def async_setup_entry(
             for description in _SENSORS
         )
     async_add_entities(entities)
+    entry.runtime_data.calibration = Calibration(
+        hass, entry, async_add_entities, _device(entry.runtime_data)
+    )
+    await entry.runtime_data.calibration.load()
 
 
 class EnergyInsightsStatisticsSensor(

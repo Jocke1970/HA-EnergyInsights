@@ -6,6 +6,7 @@ from decimal import Decimal
 
 from .archive_files import ArchiveError
 from .cost_intervals import number
+from .energy_recovery import consistent_difference
 
 HOUR = timedelta(hours=1)
 TOTALS = ("energy_kwh", "cost_gross_sek", "cost_net_sek")
@@ -57,29 +58,18 @@ def monthly_values(month, statistics, sources):
     """Never infer an opening reading from the current meter or use CE totals."""
     start, end = (int(t.timestamp()) for t in boundaries(month))
     result = {"month": month.strftime("%Y-%m")}
-    days = defaultdict(Decimal)
+    expected = range(start, end, 3600)
     for key in TOTALS:
         rows = _hours(statistics.get(sources[key], ()), start, end)
-        opening = previous = _required(rows[start], "sum")
-        for stamp in range(start + 3600, end, 3600):
-            current = _required(rows[stamp], "sum")
-            if key == "energy_kwh":
-                if current < previous:
-                    raise ArchiveError("meter_reset")
-                day = datetime.fromtimestamp(stamp, month.tzinfo).date()
-                days[day] += current - previous
-            previous = current
-        result[key] = previous - opening
-        if key == "energy_kwh":
-            first = _required(rows[start], "state")
-            last = _required(rows[end - 3600], "state")
-            if abs(last - first - result[key]) > Decimal("0.001"):
-                raise ArchiveError("meter_mismatch")
-            result.update(meter_start_kwh=first, meter_end_kwh=last)
-    for kind, extreme in (("min", min), ("max", max)):
-        day = extreme(days, key=days.get)
-        result[f"{kind}_day_kwh"] = days[day]
-        result[f"{kind}_day_date"] = day.isoformat()
+        result.update(
+            _cumulative(
+                month,
+                key,
+                {t + 3600: r for t, r in rows.items()},
+                expected,
+                {"gaps": []},
+            )
+        )
     return result
 
 
@@ -162,8 +152,189 @@ def _prices(month, rows, cache, factor):
     }, source
 
 
+def missing_hours(month, statistics, sources):
+    start, end = (int(t.timestamp()) for t in boundaries(month))
+    for key in (*TOTALS, "power"):
+        entity = sources[key]
+        first = start + (3600 if key == "power" else 0)
+        expected = set(range(first, end, 3600))
+        missing = expected.difference(r["start"] for r in statistics.get(entity, ()))
+        yield key, entity, expected, missing
+
+
+def _coverage(month, entity, expected, missing):
+    def local(t):
+        return datetime.fromtimestamp(t, month.tzinfo).isoformat()
+
+    spans = []
+    for t in sorted(missing):
+        if spans and spans[-1][1] == t:
+            spans[-1][1] += 3600
+        else:
+            spans.append([t, t + 3600])
+    count = len(expected) - len(missing)
+    return dict(
+        entity=entity,
+        expected=len(expected),
+        available=count,
+        coverage=round(count / len(expected), 6),
+        gaps=[[local(a), local(b)] for a, b in spans[:12]],
+        gap_count=len(spans),
+        status="unknown",
+    )
+
+
+def _daily(month, points, info):
+    """Bound each possible split across local midnight without assigning usage."""
+    lower = defaultdict(Decimal)
+    upper = defaultdict(Decimal)
+    for (a, left), (b, right) in zip(points, points[1:]):
+        first = datetime.fromtimestamp(a, month.tzinfo).date()
+        last = datetime.fromtimestamp(b - 1, month.tzinfo).date()
+        delta = right - left
+        if first == last:
+            lower[first] += delta
+        day = first
+        while day <= last:
+            lower[day] += 0
+            upper[day] += delta
+            day += timedelta(days=1)
+    result = {}
+    for kind, extreme, bound in (("min", min, lower), ("max", max, upper)):
+        day = extreme(bound, key=bound.get)
+        if lower[day] == upper[day]:
+            result[f"{kind}_day_kwh"] = lower[day]
+            result[f"{kind}_day_date"] = day.isoformat()
+            info[kind + "_day"] = "calculated"
+            info[kind + "_day_kwh"] = str(lower[day])
+            info[kind + "_day_date"] = day.isoformat()
+        else:
+            info[kind + "_day"] = "unknown"
+    return result
+
+
+def _cumulative(month, key, rows, expected, info):
+    energy = key == "energy_kwh"
+    points = []
+    initial = previous = None
+    marker = None
+    for end, row in sorted(rows.items()):
+        total = _required(row, "sum")
+        state = number(row.get("state"))
+        if state is None and (energy or row.get("state") is not None or info["gaps"]):
+            raise ArchiveError("incomplete_statistics")
+        if not points:
+            initial = state
+            marker = row.get("last_reset")
+        elif row.get("last_reset") != marker:
+            raise ArchiveError("meter_reset")
+        if points and energy and total < points[-1][1]:
+            raise ArchiveError("meter_reset")
+        if (state is None) != (initial is None):
+            raise ArchiveError("incomplete_statistics")
+        if state is not None and points:
+            if energy and state < previous:
+                raise ArchiveError("meter_mismatch")
+            if not consistent_difference(total, points[0][1], state, initial):
+                raise ArchiveError("meter_mismatch")
+        points.append((end, total))
+        previous = state
+    if (
+        not points
+        or points[0][0] != min(expected) + 3600
+        or points[-1][0] != max(expected) + 3600
+    ):
+        raise ArchiveError("incomplete_statistics")
+    delta = points[-1][1] - points[0][1]
+    info.update(status="verified_difference", difference=str(delta))
+    result = {key: delta}
+    if energy:
+        info["meter_difference"] = str(previous - initial)
+        result.update(meter_start_kwh=initial, meter_end_kwh=previous)
+        result.update(_daily(month, points, info))
+    return result
+
+
+def recover_month(month, statistics, sources, fine, report):
+    """Use UTC end readings once. Never infer a power maximum from kWh."""
+    result = {"month": month.strftime("%Y-%m")}
+    power = []
+    errors = []
+    for key, entity, expected, missing in missing_hours(month, statistics, sources):
+        info = report[key] = _coverage(month, entity, expected, missing)
+        info["unit"] = {"energy_kwh": "kWh", "power": "kW"}.get(key, "SEK")
+        info["estimated"] = False
+        try:
+            rows = {}
+            first, stop = min(expected), max(expected) + 3600
+            for row in statistics.get(entity, ()):
+                t = row["start"]
+                if first <= t < stop:
+                    if t not in expected or t + 3600 in rows:
+                        raise ArchiveError("incomplete_statistics")
+                    rows[t + 3600] = row
+            buckets = defaultdict(dict)
+            for row in fine.get(entity, ()):
+                t = row["start"]
+                hour = t - t % 3600
+                if key != "power" and t + 300 in rows:
+                    anchor = rows[t + 300]
+                    if anchor.get("last_reset") != row.get("last_reset") or any(
+                        _required(anchor, k) != _required(row, k)
+                        for k in ("state", "sum")
+                    ):
+                        raise ArchiveError("conflicting_statistics")
+                if hour in missing:
+                    if t % 300 or t in buckets[hour]:
+                        raise ArchiveError("conflicting_statistics")
+                    buckets[hour][t] = row
+            info["fine_points"] = sum(map(len, buckets.values()))
+            info["method"] = (
+                "hour" if not missing else "5minute" if buckets else "cumulative"
+            )
+            if key == "power":
+                if missing and not buckets:
+                    info["method"] = "missing"
+                for hour in missing:
+                    if len(buckets[hour]) != 12:
+                        raise ArchiveError("incomplete_statistics")
+                    rows[hour + 3600] = {
+                        "start": hour,
+                        "max": max(_required(r, "max") for r in buckets[hour].values()),
+                    }
+                power = list(rows.values())
+                peak, stamp, _ = _peak(month, power, {})
+                info.update(status="calculated", peak_kw=str(peak), time=stamp)
+            else:
+                for bucket in buckets.values():
+                    rows.update({t + 300: row for t, row in bucket.items()})
+                info["hourly_distribution"] = (
+                    "unknown"
+                    if any(t + 3600 not in rows for t in missing)
+                    else "measured"
+                )
+                result.update(_cumulative(month, key, rows, expected, info))
+                if (
+                    key == "energy_kwh"
+                    and not {"min_day_date", "max_day_date"} <= result.keys()
+                ):
+                    raise ArchiveError("uncertain_daily_extrema")
+        except ArchiveError as exc:
+            info["blocked"] = str(exc)
+            errors.append(str(exc))
+    if errors:
+        raise ArchiveError(errors[0])
+    return result, power
+
+
 def format_month(month, statistics, sources, ledger, raw, context):
-    values = monthly_values(month, statistics, sources)
+    values, power = recover_month(
+        month,
+        statistics,
+        sources,
+        context.get("fine", {}),
+        context.setdefault("report", {}),
+    )
     previous = context["previous"]
     if previous:
         for key in previous:
@@ -181,7 +352,7 @@ def format_month(month, statistics, sources, ledger, raw, context):
         values["energy_kwh"] / (next_month(month).date() - month.date()).days
     )
     values["peak_power_kw"], values["peak_power_time"], power_source = _peak(
-        month, statistics.get(sources["power"], ()), context["tracker"]
+        month, power, context["tracker"]
     )
     prices, price_source = _prices(
         month,
@@ -189,6 +360,10 @@ def format_month(month, statistics, sources, ledger, raw, context):
         context["cache"],
         context["factor"],
     )
+    report = context["report"]
+    if report["power"]["gaps"] and power_source == "recorder_hour":
+        power_source = "recorder_hour_and_5minute"
+    report["power"]["time"] = values["peak_power_time"]
     values.update(prices)
     quality = {
         "totals": "utility_checked"

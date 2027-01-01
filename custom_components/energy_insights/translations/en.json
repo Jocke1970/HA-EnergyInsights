@@ -287,6 +287,9 @@
       },
       "statistics": {
         "name": "Statistics"
+      },
+      "calibrated_meter": {
+        "name": "Calibrated meter"
       }
     }
   },
@@ -401,6 +404,20 @@
     "disable_archive": {
       "name": "Disable monthly archiving",
       "description": "Stop Python archiving and keep all files."
+    },
+    "calibrate_meter": {
+      "name": "Calibrate meter",
+      "description": "Save the difference from the current raw meter.",
+      "fields": {
+        "reference_kwh": {
+          "name": "Physical meter reading",
+          "description": "Enter the current reading in kWh."
+        }
+      }
+    },
+    "reset_calibration": {
+      "name": "Reset calibration",
+      "description": "Clear the offset and retain history."
     }
   },
   "exceptions": {
@@ -409,6 +426,9 @@
     },
     "archive_failed": {
       "message": "Archive action failed ({reason}). Check the archive diagnostics."
+    },
+    "calibration_failed": {
+      "message": "Calibration failed. Check readings, unit and storage."
     }
   }
 }

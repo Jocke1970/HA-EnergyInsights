@@ -1,6 +1,6 @@
 # Roadmap — full electricity cost engine
 
-HACS b10 reached 100% energy, price and matched coverage for November and December to date. The first live monthly write is pending. b11 adds independent sensors on dev and retains the b4 layout and expanders.
+HACS b10 reached 100% energy, price and matched coverage for November and December to date. The first December close was blocked by a shared Recorder gap. b11 adds independent sensors on dev and retains the b4 layout and expanders.
 
 ## Scope and principles
 
@@ -126,6 +126,12 @@ Released through HACS at `46bc236`. See [b9 runtime verification](HANDOFF.md#b9-
 - [x] Share the current local month across period selections and use the active contract and transfer window for the current price. Keep subscription and demand fees out of all three kWh prices.
 - [x] Verify the b10 financial references, negative prices, repricing, allocation, rollover, restart, missing data and HA registry behavior.
 - [ ] On an approved HACS build verify live spot updates, period independence, external calculations and restart. Measure Pi load and Recorder writes. Preserve the December close on 2027-01-01 at or after 01:00 local time.
+
+### 2027.1.0b1 — Archive Recovery & Meter Calibration
+
+- [x] Recover missing intervals from Recorder, verify cumulative readings and daily bounds, require peak evidence and preserve the CSV journal.
+- [x] Add administrator calibration and reset with separate history and a display-only sensor.
+- [ ] After approval, verify on a HACS prerelease whether five-minute power evidence survives. Check December diagnostics, original prefix, single append, restart, raw meter freshness and isolation on the Pi.
 
 ### Stable — after verification
 - [ ] Obtain maintainer approval after runtime, persistence, performance, billing and migration checks.

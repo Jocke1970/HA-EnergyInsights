@@ -148,3 +148,78 @@ class MonthTests(unittest.TestCase):
         )
         with self.assertRaisesRegex(ArchiveError, "verification_failed"):
             parse(HEADER).append(HEADER, values)
+
+
+class RecoveryTests(unittest.TestCase):
+    def recover(self, month, data, fine=None):
+        from ei_archive.archive_month import recover_month
+
+        if "power" not in data:
+            data["power"] = [
+                {"start": r["start"], "max": 5} for r in stats(month)["meter"][1:]
+            ]
+        for key in ("net", "gross"):
+            for row in data[key]:
+                row.setdefault("state", row["sum"])
+        self.report = {}
+        return recover_month(
+            month, data, dict(SOURCE, power="power"), fine or {}, self.report
+        )[0]
+
+    def test_intraday_dst_no_double_count(self):
+        for month, hours in ((MARCH, 743), (MARCH.replace(month=10), 745)):
+            data = stats(month)
+            for rows in data.values():
+                rows.pop(24 * 27 + 3)
+            result = self.recover(month, data)
+            self.assertEqual(result["energy_kwh"], hours)
+            self.assertEqual(result["cost_net_sek"], -hours)
+            self.assertEqual(
+                self.report["energy_kwh"]["hourly_distribution"], "unknown"
+            )
+
+    def test_extrema_proven_despite_uncertain_midnight_split(self):
+        data = stats(MARCH)
+        for row in data["meter"][24:]:
+            row["sum"] += 5
+            row["state"] += 5
+        for row in data["meter"][25:]:
+            row["sum"] -= 1
+            row["state"] -= 1
+        for row in data["meter"][26:]:
+            row["sum"] -= 1
+            row["state"] -= 1
+        data["meter"].pop(216)
+        result = self.recover(MARCH, data)
+        self.assertEqual(result["min_day_kwh"], 22)
+        self.assertEqual(result["max_day_kwh"], 29)
+
+    def test_no_bridge_over_year_and_month_edges(self):
+        for pos in (0, -1):
+            month = MARCH.replace(month=12)
+            data = stats(month)
+            row = data["meter"].pop(pos)
+            with self.assertRaises(ArchiveError):
+                self.recover(month, data)
+            result = self.recover(
+                month, data, {"meter": [dict(row, start=row["start"] + 3300)]}
+            )
+            self.assertEqual(result["energy_kwh"], 744)
+
+    def test_reset_conflict_and_missing_power(self):
+        for entity, field in (
+            ("meter", "state"),
+            ("net", "last_reset"),
+            ("gross", "state"),
+        ):
+            data = stats(MARCH)
+            data[entity][42][field] = 5000
+            with self.assertRaises(ArchiveError):
+                self.recover(MARCH, data)
+        data = stats(MARCH)
+        self.recover(MARCH, data)
+        row = data["power"].pop(45)
+        partial = [dict(row, start=row["start"] + 300 * i) for i in range(11)]
+        for fine in (partial, partial + [partial[0]]):
+            with self.assertRaises(ArchiveError):
+                self.recover(MARCH, data, {"power": fine})

@@ -41,6 +41,11 @@ def _eligible(history, first, last):
     )
 
 
+def consistent_difference(total, baseline, state, initial):
+    """Allow only floating-point noise between counter and Recorder changes."""
+    return abs((total - baseline) - (state - initial)) <= _EPSILON
+
+
 def _delta(points, start, end):
     """Validate both cumulative series including duplicates and reset markers."""
     for step in (300, 3600):
@@ -77,9 +82,8 @@ def _delta(points, start, end):
                     return None
                 previous_state = state
                 continue
-            if (
-                total < previous_sum
-                or abs((total - baseline) - (state - initial)) > _EPSILON
+            if total < previous_sum or not consistent_difference(
+                total, baseline, state, initial
             ):
                 return None
             if observed and observed != (total, state):
