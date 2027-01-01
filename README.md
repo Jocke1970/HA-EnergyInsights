@@ -2,9 +2,15 @@
 
 Home Assistant integration for advanced electricity usage, cost and historical energy insights.
 
-> **Development version** `2027.1.0b1` (unreleased)<br>
-> **HACS beta** `2026.12.0b11`<br>
+> **Development version** `2027.1.0b2` (unreleased)<br>
+> **HACS beta** `2027.1.0b1`<br>
 > **Latest stable:** **2026.10.0 / v2026.10.0**
+
+## Partial archive and data quality
+
+When daily records or peak evidence are incomplete, an enabled archive can preserve a closed month after independent checks against all three previous-period utility readings. The separate versioned supplement shares the archive's atomic HA Store. Only complete months enter the existing CSV. Keep the legacy automation and script off and retain the tracker.
+
+Select a saved month to see the legacy totals in **Contracts & data quality**. The card marks tracker observations and shows a dash for unknown records. The history chart uses one legacy row per month and keeps its existing Cost Engine precedence. See [December checks](docs/ARCHIVE.md#8-partiellt-bokslut-i-202710b2).
 
 ## Archive recovery and meter calibration
 

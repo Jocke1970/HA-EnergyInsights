@@ -1,4 +1,4 @@
-const ENERGY_INSIGHTS_CARD_VERSION = "2027.1.0b1";
+const ENERGY_INSIGHTS_CARD_VERSION = "2027.1.0b2";
 
 // A dashboard may still use the old IDs after a registry migration, or vice versa.
 const ENERGY_INSIGHTS_ALIASES = {
@@ -357,10 +357,40 @@ class EnergyInsightsCard extends EnergyInsightsElement {
     );
   }
 
+  _archiveRow(attrs) {
+    return Array.isArray(attrs.monthly_history)
+      ? attrs.monthly_history.find(row => row?.month === attrs.period && row.archive_status)
+      : null;
+  }
+
+  _archiveDetails(attrs) {
+    const row = this._archiveRow(attrs);
+    if (!row) return "";
+    const t = this._t.bind(this);
+    const fields = [
+      ["max_day_kwh", t("Högsta dygn", "Highest day")],
+      ["min_day_kwh", t("Lägsta dygn", "Lowest day")],
+      ["peak_power_kw", t("Toppeffekt", "Peak power")],
+      ["min_net_price_sek_kwh", t("Lägsta pris", "Lowest price")],
+      ["max_net_price_sek_kwh", t("Högsta pris", "Highest price")],
+    ];
+    return this._row(t("Månadsarkiv", "Monthly archive"), row.archive_status === "partial"
+        ? t("Partiellt", "Partial") : t("Komplett", "Complete"), "subtotal") +
+      this._row(t("Verifierad förbrukning", "Verified usage"), this._unit(row.energy_kwh, "kWh", 3)) +
+      this._row(t("Verifierat legacy-brutto", "Verified legacy gross"), this._unit(row.cost_gross_sek)) +
+      this._row(t("Verifierat legacy-netto", "Verified legacy net"), this._unit(row.cost_net_sek)) +
+      fields.map(([key,label]) => {
+        const quality = row.field_quality?.[key];
+        if (quality === "unknown") return this._row(label, t("Okänt", "Unknown"));
+        if (quality === "observed") return this._row(label, t("Observerad av tracker", "Tracker observation"));
+        return "";
+      }).join("");
+  }
+
   _statsSummary(attrs) {
     return (
       this._formatNumber(attrs.average_kwh_per_day, 2) + this._t(" kWh/dag · ", " kWh/day · ") +
-      this._t("topp ", "peak ") + this._formatNumber(attrs.peak_power_kw, 2) + " kW"
+      (this._archiveRow(attrs)?.field_quality?.peak_power_kw === "observed" ? "tracker " : this._t("topp ", "peak ")) + this._unit(attrs.peak_power_kw, "kW")
     );
   }
 
@@ -579,6 +609,7 @@ class EnergyInsightsCard extends EnergyInsightsElement {
         dateStyle: "short", timeStyle: "short" });
     };
     const body =
+      this._archiveDetails(attrs) +
       optional(t("Avtal per", "Terms on"), a.as_of) +
       optional(t("Elhandelsleverantör", "Electricity supplier"), a.retail_provider) +
       optional(this._label("retail.price_model"), a.price_model && this._label(a.price_model)) +
@@ -624,9 +655,9 @@ class EnergyInsightsCard extends EnergyInsightsElement {
     const body =
       '<div class="stats-grid">' +
         this._stat("mdi:calendar-today", this._t("Snitt / dag", "Daily average"), this._formatNumber(attrs.average_kwh_per_day, 2) + " kWh", "", "accent") +
-        this._stat("mdi:trending-up", this._t("Högsta dygn", "Highest day"), this._formatNumber(attrs.highest_day_kwh, 2) + " kWh", this._formatDate(attrs.highest_day_date, true), "high") +
-        this._stat("mdi:trending-down", this._t("Lägsta dygn", "Lowest day"), this._formatNumber(attrs.lowest_day_kwh, 2) + " kWh", this._formatDate(attrs.lowest_day_date, true), "low") +
-        this._stat("mdi:flash", this._t("Toppeffekt", "Peak power"), this._formatNumber(attrs.peak_power_kw, 2) + " kW", this._formatDateTime(attrs.peak_power_time), "peak") +
+        this._stat("mdi:trending-up", this._t("Högsta dygn", "Highest day"), this._unit(attrs.highest_day_kwh, "kWh"), this._formatDate(attrs.highest_day_date, true), "high") +
+        this._stat("mdi:trending-down", this._t("Lägsta dygn", "Lowest day"), this._unit(attrs.lowest_day_kwh, "kWh"), this._formatDate(attrs.lowest_day_date, true), "low") +
+        this._stat("mdi:flash", this._archiveRow(attrs)?.field_quality?.peak_power_kw === "observed" ? this._t("Toppeffekt · tracker", "Peak · tracker") : this._t("Toppeffekt", "Peak power"), this._unit(attrs.peak_power_kw, "kW"), this._formatDateTime(attrs.peak_power_time), "peak") +
       '</div>';
 
     return this._accordion(
@@ -647,7 +678,10 @@ class EnergyInsightsCard extends EnergyInsightsElement {
       (this._valid(days) ? " · " + this._formatNumber(days, 0) +
         (days === 1 ? this._t(" dag", " day") : this._t(" dagar", " days")) : "") : "";
     const isQuarter = attrs.price_records_source === "nordpool_quarter_hour";
-    const sourceText = isQuarter ? "15 min" : "Recorder";
+    const archive = this._archiveRow(attrs);
+    const sourceText = archive
+      ? (archive.archive_price_source === "price_cache" ? "15 min" : archive.archive_price_source ? "Recorder" : "–")
+      : isQuarter ? "15 min" : "Recorder";
     const badges =
       '<span class="accordion-badges">' +
         '<span class="mini-badge">' + this._escape(sourceText) + '</span>' +
@@ -697,7 +731,9 @@ class EnergyInsightsCard extends EnergyInsightsElement {
       : this._t("Ingen historik", "No history");
 
     const body = rows.length
-      ? '<energy-insights-history-card class="history-inline"></energy-insights-history-card>'
+      ? rows.filter(row => row.legacy?.archive_status === "partial").map(row =>
+          this._row(this._periodLabel(row.month), this._t("Partiellt arkiv", "Partial archive"))).join("") +
+        '<energy-insights-history-card class="history-inline"></energy-insights-history-card>'
       : '<div class="history-empty"><ha-icon icon="mdi:chart-line-variant"></ha-icon><span>' + this._t("Ingen månadshistorik ännu", "No monthly history yet") + '</span></div>';
 
     return this._accordion(
@@ -872,6 +908,9 @@ class EnergyInsightsCard extends EnergyInsightsElement {
         (usable ? this._split(ce.breakdown?.gross) : ce ?
           '<div class="notice"><ha-icon icon="mdi:information-outline"></ha-icon>' +
             this._escape(this._incompleteReason(ce)) + '</div>' : "") +
+        (this._archiveRow(attrs)?.archive_status === "partial"
+          ? '<div class="notice"><ha-icon icon="mdi:archive-outline"></ha-icon>' +
+            this._t("Partiellt arkiv · Verifierade legacybelopp", "Partial archive · Verified legacy totals") + "</div>" : "") +
         this._costAccordion(ce, usable) +
         this._statsAccordion(attrs) +
         this._priceAccordion(attrs) +

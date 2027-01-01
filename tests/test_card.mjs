@@ -330,3 +330,21 @@ test("recovered energy, spot gaps, empty reasons and sparse month details", () =
   history.hass = card._hass;
   assert.match(html(history), /1\/30 stored CE days/);
 });
+
+test("partial legacy quality stays separate from CE in both languages", () => {
+  const row = { month: "2026-12", archive_status: "partial", energy_kwh: 10,
+    cost_gross_sek: 20, cost_net_sek: 16, field_quality: { min_day_kwh: "unknown", peak_power_kw: "observed" } };
+  for (const lang of ["sv", "en"]) {
+    const card = dashboard({ monthly_history: [row], lowest_day_kwh: null, peak_power_kw: 3.15 }, row.month, lang);
+    click(card, "quality");
+    click(card, "stats");
+    assert.match(html(card), lang === "sv" ? /Verifierat legacy-brutto/ : /Verified legacy gross/);
+    assert.match(html(card), lang === "sv" ? /Observerad av tracker/ : /Tracker observation/);
+    assert.match(html(card), lang === "sv" ? /Okänt/ : /Unknown/);
+    assert.doesNotMatch(html(card), /NaN|undefined|>null</);
+    const history = new History();
+    const [item] = history._months({ monthly_history:[row], cost_history:[{month:row.month,status:"calculated",total:99}] });
+    assert.deepEqual(history._series(item,"cost"),{average:99});
+    assert.deepEqual(history._series(item,"energy"),{primary:10});
+  }
+});

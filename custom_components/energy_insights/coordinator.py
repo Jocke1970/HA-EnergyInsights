@@ -1129,6 +1129,24 @@ class EnergyInsightsCoordinator(DataUpdateCoordinator[EnergyInsightsData]):
             current_month_cost_net,
         )
 
+        # A saved month replaces its legacy row. CE settlements remain independent.
+        archived = self.archive.history()
+        if archived:
+            by_month = {row["month"]: row for row in monthly_history}
+            by_month.update(archived)
+            monthly_history = [by_month[key] for key in sorted(by_month)]
+        if row := archived.get(self.selected_period):
+            energy = row["energy_kwh"]
+            cost_gross, cost_net = row["cost_gross_sek"], row["cost_net_sek"]
+            average_day = row["avg_kwh_day"]
+            highest_day, highest_day_date = row["max_day_kwh"], row["max_day_date"]
+            lowest_day, lowest_day_date = row["min_day_kwh"], row["min_day_date"]
+            peak_power, peak_time = row["peak_power_kw"], row["peak_power_time"]
+            price_low_month = row["min_net_price_sek_kwh"]
+            price_low_month_time = row["min_net_price_hour"]
+            price_high_month = row["max_net_price_sek_kwh"]
+            price_high_month_time = row["max_net_price_hour"]
+
         forecast_month_kwh: float | None = None
         if is_current_month and average_day is not None:
             if now.month == 12:

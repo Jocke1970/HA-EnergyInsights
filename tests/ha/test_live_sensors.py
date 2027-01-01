@@ -402,3 +402,38 @@ class LiveSensorTests(RecoveryFixture):
                 entities[key].extra_state_attributes["status"], "incomplete"
             )
             self.assertIn("energy_gap", entities[key].extra_state_attributes["issues"])
+
+    async def test_archived_month_replaces_legacy_only_and_survives_calibration(self):
+        coordinator, entities = await self.entities("2026-11")
+        row = dict(
+            month="2026-11",
+            archive_status="partial",
+            energy_kwh=275,
+            cost_gross_sek=444,
+            cost_net_sek=333,
+            avg_kwh_day=275 / 30,
+            max_day_kwh=16,
+            max_day_date="2026-11-15",
+            min_day_kwh=None,
+            min_day_date=None,
+            peak_power_kw=3.15,
+            peak_power_time="2026-11-21 17:00",
+            min_net_price_sek_kwh=None,
+            min_net_price_hour=None,
+            max_net_price_sek_kwh=None,
+            max_net_price_hour=None,
+        )
+        coordinator.archive.history = Mock(return_value={row["month"]: row})
+        self.hass.states.async_set(METER, "100", {"unit_of_measurement": "kWh"})
+        await coordinator.calibration.apply(103)
+        data = await coordinator._async_update_data()
+        self.assertEqual(
+            [x for x in data.monthly_history if x["month"] == row["month"]], [row]
+        )
+        self.assertEqual(
+            (data.energy_kwh, data.cost_gross, data.cost_net), (275, 444, 333)
+        )
+        self.assertIsNone(data.lowest_day_kwh)
+        self.assertEqual(data.peak_power_kw, 3.15)
+        self.assertEqual(data.calculated_cost["total_sek"], 918.96)
+        self.assertEqual(entities["monthly_cost"].native_value, 524.08)

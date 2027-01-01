@@ -33,6 +33,7 @@ from .const import (
     DOMAIN,
 )
 from .cost_intervals import number, price_factor
+from .partial_archive import TRACKER, history_rows
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -82,18 +83,33 @@ class MonthlyArchive:
         self.checked = None
         self.attempt_day = None
         self.failed = {}
+        self.attempted = set()
+        self.complete = set()
         self.recovery = {}
         self.error = None
         self.pending_count = None
 
     @property
+    def records(self):
+        return (self.state or {}).get("supplement", {}).get("months", {})
+
+    def supplement(self, key, record):
+        return {"version": 1, "months": {**self.records, key: record}}
+
+    def history(self):
+        return history_rows(self.records)
+
+    @property
     def diagnostics(self):
         state = self.state or {}
+        partial = sorted(k for k, v in self.records.items() if v["status"] == "partial")
         status = "disabled"
         if self.error:
             status = "error"
         elif state.get("enabled"):
             status = "pending" if self.pending_count != 0 else "active"
+            if partial and status == "active":
+                status = "partial"
             if self.failed:
                 status = "incomplete"
         migration = "verified" if state.get("digest") else "unverified"
@@ -108,6 +124,16 @@ class MonthlyArchive:
             migration = "conflict"
         return {
             "status": status,
+            "complete_months": sorted(self.complete),
+            "partial_months": partial,
+            "blocked_months": dict(self.failed),
+            "partial_quality": {
+                k: {
+                    field: item["quality"]
+                    for field, item in self.records[k]["fields"].items()
+                }
+                for k in partial
+            },
             "enabled": state.get("enabled", False),
             "migration": migration,
             "last_month": state.get("last_month"),
@@ -151,7 +177,10 @@ class MonthlyArchive:
 
     async def _load(self):
         if self.state is None:
-            self.state = await self.store.async_load() or {}
+            state = await self.store.async_load() or {}
+            if state.get("supplement", {}).get("version", 1) != 1:
+                raise ArchiveError("unknown_supplement_version")
+            self.state = state
 
     async def _save(self, **updates):
         state = self.state | updates
@@ -167,9 +196,18 @@ class MonthlyArchive:
         snapshot, ledger = await self.hass.async_add_executor_job(
             _inspect, self.files, self.state
         )
+        self.complete = set(ledger.months)
         if self.state.get("pending"):
             committed = snapshot.sha256 == self.state["pending"]
+            record = self.state.get("pending_record")
+            updates = {}
+            if committed and record:
+                updates["supplement"] = self.supplement(
+                    self.state["pending_write"]["month"], record
+                )
             await self._save(
+                **updates,
+                pending_record=None,
                 digest=snapshot.sha256,
                 pending=None,
                 pending_time=None,
@@ -202,6 +240,7 @@ class MonthlyArchive:
                     await self._configure(action, data)
                 self.error = self.checked = self.pending_count = None
                 self.failed.clear()
+                self.attempted.clear()
                 _LOGGER.info("Monthly CSV archive action completed (%s)", action)
             except Exception as exc:
                 self._report(exc)
@@ -227,6 +266,7 @@ class MonthlyArchive:
                 _prepare, self.files
             )
             self._guard(automation)
+            self.complete = set(ledger.months)
             await self._save(
                 enabled=False,
                 automation=automation,
@@ -249,24 +289,26 @@ class MonthlyArchive:
             timezone=str(self.first.tzinfo),
         )
 
-    def _previous(self, month, now):
+    def _utilities(self):
+        return {
+            "energy_kwh": self.entry.data.get(CONF_CURRENT_MONTH_ENERGY),
+            "cost_gross_sek": self.entry.data.get(CONF_CURRENT_MONTH_COST_GROSS),
+            "cost_net_sek": self.entry.data.get(CONF_CURRENT_MONTH_COST_NET),
+        }
+
+    def _previous(self, month, now, evidence=None):
         """Check each available meter independently at a proven monthly reset."""
         boundary = next_month(month)
         if boundary.date() != now.date().replace(day=1):
             return {}
         result = {}
-        for field, key in zip(
-            TOTALS,
-            (
-                CONF_CURRENT_MONTH_ENERGY,
-                CONF_CURRENT_MONTH_COST_GROSS,
-                CONF_CURRENT_MONTH_COST_NET,
-            ),
-            strict=True,
-        ):
-            entity = self.entry.data.get(key)
+        for field, entity in self._utilities().items():
             state = self.hass.states.get(entity) if entity else None
-            if state is None or state.state in ("unavailable", "unknown"):
+            if (
+                state is None
+                or state.state in ("unavailable", "unknown")
+                or state.attributes.get("restored")
+            ):
                 continue
             attrs = state.attributes
             try:
@@ -282,6 +324,13 @@ class MonthlyArchive:
                 or attrs.get("unit_of_measurement") not in valid_units
             ):
                 continue
+            if evidence is not None:
+                evidence[field] = {
+                    "entity": entity,
+                    "last_reset": reset.isoformat(),
+                    "last_period": str(value),
+                    "unit": attrs["unit_of_measurement"],
+                }
             result[field] = value
         return result
 
@@ -295,6 +344,10 @@ class MonthlyArchive:
             self.recovery["checking_entity"] = entity
             meta = metadata[entity][1] if entity in metadata else {}
             unit = meta.get("unit_of_measurement")
+            if field == "power" and entity not in metadata:
+                # Missing secondary evidence is allowed. Never assume a unit.
+                ids.discard(entity)
+                continue
             if field == "price":
                 factor = price_factor(unit)
                 if factor is None:
@@ -326,7 +379,7 @@ class MonthlyArchive:
             for _, entity, expected, missing in missing_hours(
                 month, statistics, sources
             )
-            if missing
+            if missing and entity in ids
         }
         fine = {}
         if gaps and statistics:
@@ -339,13 +392,22 @@ class MonthlyArchive:
                 {"sum", "state", "max", "last_reset"},
                 {"energy": "kWh", "power": "kW"},
             )
-        peak = self.hass.states.get("sensor.el_toppeffekt_manadsarkiv")
+        peak = self.hass.states.get(TRACKER)
+        if peak and (
+            peak.state in ("unavailable", "unknown") or peak.attributes.get("restored")
+        ):
+            peak = None
+        evidence = {}
         context = {
+            "saved": self.records.get(month.strftime("%Y-%m")),
+            "timezone": str(month.tzinfo),
+            "utilities": self._utilities(),
+            "utility_evidence": evidence,
             "factor": factor,
             "fine": fine,
             "report": self.recovery["series"],
             "tracker": dict(peak.attributes) if peak else {},
-            "previous": self._previous(month, now),
+            "previous": self._previous(month, now, evidence),
             "cache": cache or {},
         }
         return statistics, context
@@ -382,12 +444,16 @@ class MonthlyArchive:
             raise ArchiveError("open_month")
         if self.attempt_day != now.date():
             self.failed.clear()
+            self.attempted.clear()
             self.attempt_day = now.date()
         pending = list(missing_months(self.first, now, ledger.months))
-        self.pending_count = len(pending)
+        # Give unarchived months priority over retries for saved partials.
+        pending.sort(key=lambda pair: pair[0] in self.records)
+        self.pending_count = sum(k not in self.records for k, _ in pending)
         for key, month in pending:
-            if key in self.failed:
+            if key in self.attempted:
                 continue
+            self.attempted.add(key)
             self.recovery = {"month": key, "series": {}}
             review = self.state.get("review", [])
             try:
@@ -411,11 +477,21 @@ class MonthlyArchive:
                 _LOGGER.warning("Monthly CSV archive deferred %s (%s)", key, exc)
                 break
             self._guard(self.state["automation"])
+            record = context.get("record")
+            if updated is None:
+                if key not in self.records:
+                    self.pending_count -= 1
+                await self._save(
+                    supplement=self.supplement(key, record),
+                    review=[item for item in review if item != key],
+                )
+                break
             digest = await self.hass.async_add_executor_job(checksum, updated)
             write = {"month": key, **quality}
             if any(item["gaps"] for item in self.recovery["series"].values()):
                 write["recovery"] = self.recovery["series"]
             await self._save(
+                pending_record=record,
                 pending=digest,
                 pending_time=now.isoformat(),
                 pending_write=write,
@@ -423,7 +499,12 @@ class MonthlyArchive:
             )
             self._guard(self.state["automation"])
             await self.hass.async_add_executor_job(self.files.append, snapshot, updated)
+            updates = {"supplement": self.supplement(key, record)} if record else {}
+            if not record:
+                self.pending_count -= 1
             await self._save(
+                **updates,
+                pending_record=None,
                 digest=digest,
                 pending=None,
                 pending_time=None,
@@ -433,8 +514,8 @@ class MonthlyArchive:
                 count=len(ledger.months) + 1,
                 last_month=max(key, self.state["last_month"] or ""),
             )
-            self.pending_count -= 1
+            self.complete.add(key)
             _LOGGER.info("Monthly CSV archive appended %s", key)
             break
-        if self.pending_count == len(self.failed):
+        if all(k in self.attempted for k, _ in pending):
             self.checked = now.date()

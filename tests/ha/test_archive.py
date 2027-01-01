@@ -334,7 +334,10 @@ class ArchiveTests(unittest.IsolatedAsyncioTestCase):
             5,
             {"unit_of_measurement": "öre/kWh"},
         )
-        self.metadata.return_value["sensor.power"] = (
+        from custom_components.energy_insights.partial_archive import POWER
+
+        self.entry.data["power"] = POWER
+        self.metadata.return_value[POWER] = (
             1,
             {"unit_of_measurement": "W", "unit_class": "power"},
         )
@@ -343,6 +346,7 @@ class ArchiveTests(unittest.IsolatedAsyncioTestCase):
             "110",
             {
                 "last_period_month": "2026-12",
+                "unit_of_measurement": "W",
                 "last_period_w": 3550,
                 "last_period_tidpunkt": "2026-12-01 00:17",
             },
@@ -354,6 +358,7 @@ class ArchiveTests(unittest.IsolatedAsyncioTestCase):
                 {"start": row["start"], "state": 12 if i > 1 else -5}
                 for i, row in enumerate(data["sensor.power"])
             ]
+            data[POWER] = data.pop("sensor.power")
             return data
 
         self.stats.side_effect = hourly
@@ -607,3 +612,233 @@ class ArchiveTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(new.history), 3)
         self.assertEqual(self.source.read_bytes(), ORIGINAL)
         self.stats.assert_not_awaited()
+
+    async def december(self):
+        """Replay the gap with public synthetic totals or private local reference deltas."""
+        import os
+        from decimal import Decimal as D
+        from custom_components.energy_insights.partial_archive import POWER, TRACKER
+
+        totals = os.getenv("EI_REFERENCE_DELTAS", "331.51,706.27312,559.49510").split(
+            ","
+        )
+        self.entry.data["power"] = POWER
+        self.metadata.return_value[POWER] = self.metadata.return_value.pop(
+            "sensor.power"
+        )
+        self.set_utilities()
+        for key, value, unit in zip(
+            (
+                "current_month_energy",
+                "current_month_cost_gross",
+                "current_month_cost_net",
+            ),
+            totals,
+            ("kWh", "SEK", "SEK"),
+            strict=True,
+        ):
+            self.hass.states.async_set(
+                self.entry.data[key],
+                "1",
+                dict(
+                    last_period=value,
+                    last_reset="2026-12-31T23:00:00Z",
+                    unit_of_measurement=unit,
+                ),
+            )
+        self.hass.states.async_set(
+            TRACKER,
+            "20",
+            dict(
+                last_period_month="2026-12",
+                last_period_w=3150.0,
+                last_period_tidpunkt="2026-12-31 18:00",
+                unit_of_measurement="W",
+            ),
+        )
+        self.gap = True
+
+        def fetch(*args):
+            data = readings(*args)
+            if not data:
+                return {}
+            data[POWER] = data.pop("sensor.power")
+            if args[1] != boundaries(FIRST.replace(month=12))[0]:
+                return data
+            usage = D(0)
+            for i, row in enumerate(data["sensor.meter"]):
+                day = (i - 1) // 24 + 1
+                if i:
+                    daily = {9: D(8), 10: D(8), 13: D("15.38")}.get(
+                        day, (D(totals[0]) - D("31.38")) / 28
+                    )
+                    usage += daily / 24
+                row.update(sum=str(usage), state=str(usage + 100))
+                for key, amount in zip(
+                    ("sensor.gross", "sensor.net"), totals[1:], strict=True
+                ):
+                    value = D(amount) * i / 744
+                    data[key][i].update(sum=str(value), state=str(value + 100))
+                data[POWER][i]["max"] = 3.15 if i == 739 else 1
+            if self.gap:
+                for rows in data.values():
+                    rows.pop(216)
+            return data
+
+        self.stats.side_effect = fetch
+        await self.enable()
+        return list(map(float, totals))
+
+    async def test_partial_december_verified_totals_unknown_min_and_observed_peak(self):
+        totals = await self.december()
+        await self.archive.async_refresh(NOW)
+        self.assertEqual(self.archive.diagnostics["partial_months"], ["2026-12"])
+        self.assertEqual(self.archive.diagnostics["blocked_months"], {})
+        self.assertEqual(self.archive.diagnostics["pending_months"], 0)
+        self.assertEqual(self.target.read_bytes(), ORIGINAL)
+        row = self.archive.history()["2026-12"]
+        self.assertEqual(
+            [row[k] for k in ("energy_kwh", "cost_gross_sek", "cost_net_sek")], totals
+        )
+        self.assertEqual(row["max_day_kwh"], 15.38)
+        self.assertEqual(row["max_day_date"], "2026-12-13")
+        self.assertIsNone(row["min_day_kwh"])
+        self.assertIsNone(row["min_net_price_sek_kwh"])
+        self.assertEqual(row["peak_power_kw"], 3.15)
+        self.assertEqual(row["field_quality"]["peak_power_kw"], "observed")
+        self.assertEqual(row["field_quality"]["cost_net_sek"], "verified")
+        self.assertEqual(len(row["field_quality"]), 19)
+        other = self.restart()
+        await other.async_refresh(NOW.replace(month=2))
+        self.assertEqual(other.history()["2026-12"], row)
+        self.assertEqual(other.diagnostics["complete_months"], ["2026-11", "2027-01"])
+        self.assertTrue(self.target.read_bytes().startswith(ORIGINAL + b"2027-01;"))
+        self.assertEqual(self.source.read_bytes(), ORIGINAL)
+
+    async def test_partial_promotion_interrupted_before_and_after_csv(self):
+        await self.december()
+        await self.archive.async_refresh(NOW)
+        backups = {p: p.read_bytes() for p in self.archive.files.backups.iterdir()}
+        self.gap = False
+        before = self.restart()
+        with patch.object(before.files, "append", side_effect=OSError):
+            await before.async_refresh(NOW)
+        self.assertEqual(self.target.read_bytes(), ORIGINAL)
+        after = self.restart()
+        save = after._save
+
+        async def fail(**changes):
+            if changes.get("supplement"):
+                raise OSError
+            await save(**changes)
+
+        with patch.object(after, "_save", side_effect=fail):
+            await after.async_refresh(NOW)
+        self.assertEqual(after.diagnostics["status"], "error")
+        for _ in range(2):
+            archive = self.restart()
+            await archive.async_refresh(NOW)
+            self.assertEqual(archive.diagnostics["partial_months"], [])
+            self.assertEqual(archive.history()["2026-12"]["archive_status"], "complete")
+            self.assertEqual(archive.history()["2026-12"]["min_day_kwh"], 8)
+            self.assertEqual(self.target.read_bytes().count(b"2026-12;"), 1)
+            self.assertTrue(self.target.read_bytes().startswith(ORIGINAL))
+            self.assertEqual({p: p.read_bytes() for p in backups}, backups)
+
+    async def test_partial_requires_three_independent_checks(self):
+        await self.december()
+        entity = "sensor.current_month_cost_net"
+        self.hass.states.async_remove(entity)
+        await self.archive.async_refresh(NOW)
+        self.assertFalse(self.archive.records)
+        self.assertIn("2026-12", self.archive.diagnostics["blocked_months"])
+        self.hass.states.async_set(
+            entity,
+            "0",
+            dict(
+                last_period="1",
+                last_reset="2026-12-31T23:00:00Z",
+                unit_of_measurement="SEK",
+            ),
+        )
+        other = self.restart()
+        await other.async_refresh(NOW)
+        self.assertEqual(
+            other.diagnostics["blocked_months"], {"2026-12": "utility_mismatch"}
+        )
+        self.assertFalse(other.records)
+        self.assertEqual(self.target.read_bytes(), ORIGINAL)
+
+    async def test_saved_totals_cannot_drift_after_utility_rollover(self):
+        await self.december()
+        await self.archive.async_refresh(NOW)
+        original = self.archive.history()
+        self.gap = False
+        fetch = self.stats.side_effect
+
+        def conflict(*args):
+            data = fetch(*args)
+            for row in data["sensor.meter"]:
+                row["state"] = str(float(row["state"]) + 10)
+            return data
+
+        self.stats.side_effect = conflict
+        restarted = self.restart()
+        for key in (
+            "current_month_energy",
+            "current_month_cost_net",
+            "current_month_cost_gross",
+        ):
+            self.hass.states.async_remove(self.entry.data[key])
+        await restarted.async_refresh(NOW)
+        self.assertEqual(
+            restarted.diagnostics["blocked_months"],
+            {"2026-12": "archive_total_conflict"},
+        )
+        self.assertEqual(restarted.history(), original)
+        self.assertEqual(self.target.read_bytes(), ORIGINAL)
+
+    async def test_partial_tracker_rollover_and_late_recorder_conflict(self):
+        from custom_components.energy_insights.partial_archive import POWER, TRACKER
+
+        await self.december()
+        await self.archive.async_refresh(NOW)
+        self.hass.states.async_remove(TRACKER)
+        other = self.restart()
+        await other.async_refresh(NOW)
+        self.assertEqual(other.history()["2026-12"]["peak_power_kw"], 3.15)
+        fetch = self.stats.side_effect
+
+        def changed(*args):
+            data = fetch(*args)
+            if data:
+                data[POWER][3]["max"] = 4
+            return data
+
+        self.stats.side_effect = changed
+        latest = self.restart()
+        await latest.async_refresh(NOW)
+        self.assertIsNone(latest.history()["2026-12"]["peak_power_kw"])
+        self.assertEqual(
+            latest.diagnostics["partial_quality"]["2026-12"]["peak_power_kw"], "unknown"
+        )
+
+    async def test_missing_power_metadata_never_supplies_csv_peak(self):
+        from custom_components.energy_insights.partial_archive import POWER, TRACKER
+
+        await self.december()
+        self.metadata.return_value.pop(POWER)
+        self.hass.states.async_remove(TRACKER)
+        fetch = self.stats.side_effect
+
+        def no_power(*args):
+            data = fetch(*args)
+            data.pop(POWER, None)
+            return data
+
+        self.stats.side_effect = no_power
+        await self.archive.async_refresh(NOW)
+        row = self.archive.history()["2026-12"]
+        self.assertIsNone(row["peak_power_kw"])
+        self.assertEqual(row["field_quality"]["peak_power_kw"], "unknown")
+        self.assertEqual(self.target.read_bytes(), ORIGINAL)

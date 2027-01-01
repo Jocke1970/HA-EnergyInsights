@@ -223,3 +223,37 @@ class RecoveryTests(unittest.TestCase):
         for fine in (partial, partial + [partial[0]]):
             with self.assertRaises(ArchiveError):
                 self.recover(MARCH, data, {"power": fine})
+
+    def test_tracker_month_unit_time_source_and_recorder_conflicts(self):
+        from ei_archive.partial_archive import observed_peak, POWER
+
+        month = MARCH.replace(month=12)
+        attrs = dict(
+            last_period_month="2026-12",
+            last_period_w=3150,
+            last_period_tidpunkt="2026-12-31 18:00",
+            unit_of_measurement="W",
+        )
+        peak = int(month.replace(day=31, hour=18).timestamp())
+        for patch, entity, stamp, value in [
+            ({"last_period_month": "2027-01"}, POWER, peak, 3.15),
+            ({"unit_of_measurement": "kW"}, POWER, peak, 3.15),
+            ({"last_period_tidpunkt": "2027-01-01 00:00"}, POWER, peak, 3.15),
+            ({"last_period_tidpunkt": "2026-12-31 25:00"}, POWER, peak, 3.15),
+            ({"last_period_w": "nan"}, POWER, peak, 3.15),
+            ({"last_period_w": 0}, POWER, peak, 0),
+            ({}, "sensor.other", peak, 3.15),
+            ({}, POWER, peak, 3),
+            ({}, POWER, peak - 3600, 3.2),
+        ]:
+            self.assertEqual(
+                observed_peak(
+                    month,
+                    attrs | patch,
+                    entity,
+                    [{"start": stamp, "max": value}],
+                    [],
+                    {},
+                ),
+                (None, None, "unknown"),
+            )

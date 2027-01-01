@@ -131,7 +131,13 @@ Released through HACS at `46bc236`. See [b9 runtime verification](HANDOFF.md#b9-
 
 - [x] Recover missing intervals from Recorder, verify cumulative readings and daily bounds, require peak evidence and preserve the CSV journal.
 - [x] Add administrator calibration and reset with separate history and a display-only sensor.
-- [ ] After approval, verify on a HACS prerelease whether five-minute power evidence survives. Check December diagnostics, original prefix, single append, restart, raw meter freshness and isolation on the Pi.
+- [x] b1 runtime confirmed December differences and independent January reset readings. Five-minute evidence expired. The highest day was established, the lowest day and full peak coverage were not.
+
+### 2027.1.0b2 — Partial Archive & Data Quality
+
+- [x] Inventory the separate Develco tracker in HA_Garaget at 6ea0fc8. Preserve field-level evidence, verified legacy totals and unknown values in a versioned supplement. Keep the strict CSV journal and CE ledger independent.
+- [x] Exercise later closes, interrupted completion, both languages, tracker conflicts and archive isolation.
+- [ ] After separate approval, check the December supplement, restart, CSV prefix, backups, later single append, live calibration, raw meter freshness, isolation and Pi load. Keep all earlier runtime checks open.
 
 ### Stable — after verification
 - [ ] Obtain maintainer approval after runtime, persistence, performance, billing and migration checks.

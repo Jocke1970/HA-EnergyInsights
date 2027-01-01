@@ -1,5 +1,6 @@
 """Close a local calendar month from adjacent UTC Recorder sums."""
 
+import itertools
 from collections import defaultdict
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
@@ -7,6 +8,7 @@ from decimal import Decimal
 from .archive_files import ArchiveError
 from .cost_intervals import number
 from .energy_recovery import consistent_difference
+from .partial_archive import check_saved, observed_peak, snapshot
 
 HOUR = timedelta(hours=1)
 TOTALS = ("energy_kwh", "cost_gross_sek", "cost_net_sek")
@@ -173,22 +175,22 @@ def _coverage(month, entity, expected, missing):
         else:
             spans.append([t, t + 3600])
     count = len(expected) - len(missing)
-    return dict(
-        entity=entity,
-        expected=len(expected),
-        available=count,
-        coverage=round(count / len(expected), 6),
-        gaps=[[local(a), local(b)] for a, b in spans[:12]],
-        gap_count=len(spans),
-        status="unknown",
-    )
+    return {
+        "entity": entity,
+        "expected": len(expected),
+        "available": count,
+        "coverage": round(count / len(expected), 6),
+        "gaps": [[local(a), local(b)] for a, b in spans[:12]],
+        "gap_count": len(spans),
+        "status": "unknown",
+    }
 
 
 def _daily(month, points, info):
     """Bound each possible split across local midnight without assigning usage."""
     lower = defaultdict(Decimal)
     upper = defaultdict(Decimal)
-    for (a, left), (b, right) in zip(points, points[1:]):
+    for (a, left), (b, right) in itertools.pairwise(points):
         first = datetime.fromtimestamp(a, month.tzinfo).date()
         last = datetime.fromtimestamp(b - 1, month.tzinfo).date()
         delta = right - left
@@ -255,7 +257,7 @@ def _cumulative(month, key, rows, expected, info):
     return result
 
 
-def recover_month(month, statistics, sources, fine, report):
+def recover_month(month, statistics, sources, fine, report, *, secondary=False):
     """Use UTC end readings once. Never infer a power maximum from kWh."""
     result = {"month": month.strftime("%Y-%m")}
     power = []
@@ -321,7 +323,11 @@ def recover_month(month, statistics, sources, fine, report):
                     raise ArchiveError("uncertain_daily_extrema")
         except ArchiveError as exc:
             info["blocked"] = str(exc)
-            errors.append(str(exc))
+            if not secondary or not (
+                str(exc) == "uncertain_daily_extrema"
+                or (key == "power" and str(exc) == "incomplete_statistics")
+            ):
+                errors.append(str(exc))
     if errors:
         raise ArchiveError(errors[0])
     return result, power
@@ -334,13 +340,28 @@ def format_month(month, statistics, sources, ledger, raw, context):
         sources,
         context.get("fine", {}),
         context.setdefault("report", {}),
+        secondary=True,
     )
+    report = context["report"]
     previous = context["previous"]
-    if previous:
-        for key in previous:
-            precision = 3 if key == "energy_kwh" else 2
-            if round(previous[key], precision) != round(values[key], precision):
-                raise ArchiveError("utility_mismatch")
+    saved = context.get("saved")
+    partial = any("blocked" in report[k] for k in ("power", "energy_kwh"))
+    for key, value in previous.items():
+        if abs(value - values[key]) > Decimal("1e-8"):
+            raise ArchiveError("utility_mismatch")
+    if saved:
+        check_saved(saved, values, sources, context)
+    elif partial and (
+        set(previous) != set(TOTALS)
+        or len(set(context["utilities"].values())) != 3
+        or not set(context["utilities"].values()).isdisjoint(sources.values())
+    ):
+        report["energy_kwh"]["utility_check"] = "insufficient"
+        raise ArchiveError(
+            report["energy_kwh"].get("blocked") or report["power"]["blocked"]
+        )
+    if partial and not saved:
+        # Keep the checked decimal readings without Recorder float residue.
         values.update(previous)
     if values["energy_kwh"] <= 0:
         raise ArchiveError("undefined_average")
@@ -351,16 +372,38 @@ def format_month(month, statistics, sources, ledger, raw, context):
     values["avg_kwh_day"] = (
         values["energy_kwh"] / (next_month(month).date() - month.date()).days
     )
-    values["peak_power_kw"], values["peak_power_time"], power_source = _peak(
-        month, power, context["tracker"]
+    tracker = context["tracker"]
+    # Revalidate a previous observation after the live tracker rolls over.
+    if saved and tracker.get("last_period_month") != values["month"]:
+        fields = saved["fields"]
+        if fields["peak_power_kw"]["quality"] == "observed":
+            tracker = {
+                "last_period_month": values["month"],
+                "unit_of_measurement": "W",
+                "last_period_w": Decimal(fields["peak_power_kw"]["value"]) * 1000,
+                "last_period_tidpunkt": fields["peak_power_time"]["value"],
+            }
+    candidate = observed_peak(
+        month,
+        tracker,
+        sources["power"],
+        statistics.get(sources["power"], ()),
+        context["fine"].get(sources["power"], ()),
+        report["power"],
     )
+    if "blocked" in report["power"]:
+        peak = candidate
+        if peak[0] is not None:
+            report["power"].update(peak_kw=str(peak[0]), status="tracker_observed")
+    else:
+        peak = _peak(month, power, tracker if candidate[0] is not None else {})
+    values["peak_power_kw"], values["peak_power_time"], power_source = peak
     prices, price_source = _prices(
         month,
         statistics.get(sources.get("price"), ()),
         context["cache"],
         context["factor"],
     )
-    report = context["report"]
     if report["power"]["gaps"] and power_source == "recorder_hour":
         power_source = "recorder_hour_and_5minute"
     report["power"]["time"] = values["peak_power_time"]
@@ -374,4 +417,26 @@ def format_month(month, statistics, sources, ledger, raw, context):
         "peak": power_source,
         "price": price_source,
     }
+    if partial or saved:
+        record = snapshot(values, quality, context, sources)
+        if saved:
+            for key, field in saved["fields"].items():
+                if (
+                    record["fields"][key]["value"] is None
+                    and field["value"] is not None
+                ):
+                    if key.startswith("peak_") and field["quality"] == "observed":
+                        continue
+                    record["fields"][key] = field
+                    if "_net_price_" in key:
+                        values[key] = (
+                            Decimal(field["value"])
+                            if key.endswith("kwh")
+                            else field["value"]
+                        )
+                        quality["price"] = field["source"]
+        context["record"] = record
+        if partial:
+            return None, quality
+        record["status"] = "complete"
     return ledger.append(raw, values), quality

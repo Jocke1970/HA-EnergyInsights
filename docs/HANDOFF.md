@@ -1,12 +1,14 @@
-# Development handoff — 2027.1.0b1
+# Development handoff — 2027.1.0b2
 
-Development only. [b11](https://github.com/Jocke1970/HA-EnergyInsights/releases/tag/v2026.12.0b11) is the published prerelease. Keep the legacy automation and script off and preserve both CSVs and backups.
+Development only. [b1](https://github.com/Jocke1970/HA-EnergyInsights/releases/tag/v2027.1.0b1) is the published prerelease. Keep the automation and script off. Retain the independent tracker, utility meters, original CSV, active CSV and backups.
 
 ## December recovery
 
-The first close was incomplete on January 1. See [the retry procedure](ARCHIVE.md#7-automatisk-återställning-från-202710b1). After separate approval, check the last attempt on the Pi. Confirm actual meter continuity, resets and legacy totals before accepting any result. Missing power evidence keeps the month pending even if all differences agree. Do not edit CSV or Recorder. Compare the baseline below and check exactly one appended row after restart. Confirm calibration and reset persist without changing the configured raw entity or settlement.
+The maintainer verified b1 on the Pi. December energy, gross and net cumulative differences matched all three utility readings at the January 1 local reset. The December 9 23:00 hour has no surviving five-minute records. The maximum day was December 13 at 15.38 kWh. The minimum remains uncertain. The separate tracker observed 3150 W at December 31 18:00. Recorder power coverage was incomplete. No complete CSV row was established.
 
-Local validation passed with 91 standalone, 103 Home Assistant 2026.12.2 and 18 card tests, plus 180 Chromium combinations, compilation, JSON, JavaScript and four matching versions. Synthetic tests reproduce the interval, counts and interrupted retry. The private observed endpoints were checked arithmetically only. Live Recorder continuity, retained short-term data and the first append remain unverified.
+After separate approval and HACS installation, check [partial archive diagnostics](ARCHIVE.md#8-partiellt-bokslut-i-202710b2) while December last_period readings are available. Confirm one saved month, correct sources and missing fields, unchanged CSV prefix and backups, restart persistence and subsequent January processing. Inspect tracker agreement, both languages, narrow screens and the five price and cost sensors. Verify raw meter freshness, calibration, signed adjustments, reset and persistence independently. Retain the first complete append checks below for the next eligible month.
+
+Local validation passed with 92 standalone, 110 HA and 19 card tests, plus 216 Chromium combinations, compilation, JSON, JavaScript and four matching versions. Tests use synthetic time series. A separate local run supplied the observed three deltas through EI_REFERENCE_DELTAS in energy, gross, net order. Keep private amounts out of Git. The tests exercise interrupted promotion on both sides of the CSV commit. They do not establish b2 runtime behavior on the Pi.
 
 ## b11 price and cost sensors
 
