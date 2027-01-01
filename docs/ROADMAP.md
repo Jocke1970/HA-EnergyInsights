@@ -1,6 +1,6 @@
 # Roadmap — full electricity cost engine
 
-HACS b10 reached 100% energy, price and matched coverage for November and December to date. The first December close was blocked by a shared Recorder gap. b11 adds independent sensors on dev and retains the b4 layout and expanders.
+HACS b10 reached 100% energy, price and matched coverage for November and December to date. b11 added independent sensors. The first December close was blocked by a shared Recorder gap; the published 2027.1.0b2 saved December as a partial archive and the maintainer verified meter calibration and restart persistence. The first complete append remains open; next ordinary close is February 1.
 
 ## Scope and principles
 
@@ -59,7 +59,8 @@ HACS b10 reached 100% energy, price and matched coverage for November and Decemb
 - [x] Migrate the live CSV. The original, destination and both CSV backups were byte-identical at 756 bytes each. See [b5 runtime verification](HANDOFF.md#b5-runtime-verification) for the shared SHA-256 and diagnostics.
 - [x] Confirm Python archiving remains active after restart with unchanged history, three months through November 2026, zero pending months and no errors. The September boundary flag remains.
 - [ ] Confirm a full external HA backup, check for other external writers and measure Recorder load on the Pi.
-- [ ] Verify the [first live monthly close](HANDOFF.md#first-live-monthly-close) for December on 2027-01-01, no earlier than 01:00 HA local time. Confirm one new row, unchanged historical bytes and no duplicates after restart.
+- [x] Verify the December partial close on 2027-01-01 and unchanged CSVs after b2 installation; see [runtime verification](HANDOFF.md#202710b2-runtime-verification).
+- [ ] Verify the [first complete live monthly close](HANDOFF.md#first-live-monthly-close) at the next eligible close (January on 2027-02-01, no earlier than 01:00 HA local time). Confirm a single new row if eligible, unchanged historical bytes and no duplicates after restart.
 - [ ] Verify actual Nord Pool settings, live writer IDs, external consumers, year rollover, period selection and forecasts. Compare the new row with the original method.
 - [ ] Keep all legacy files and the original CSV. Leave the legacy automation off. Defer retirement until the monthly close, Python parity and dependency audit have been verified.
 
@@ -89,7 +90,7 @@ Released through HACS at `7dc496c`. See [b7 runtime verification](HANDOFF.md#b7-
 - [x] Localize forms and diagnostics, fix literal newline escapes and test the complete correction path with synthetic data.
 - [x] Verify existing installation compatibility, saved terms, archive diagnostics and prefilled retail data.
 - [ ] Complete the missing price source and verify prices, VAT, carried fees and billing allocation against private evidence. Recheck persistence and archive diagnostics after a live restart.
-- [ ] Retain every open b5 and b6 check, including the first actual December close on 2027-01-01 at or after 01:00 local time.
+- [ ] Retain every open b5 and b6 check, including the first complete CSV append after the December partial close.
 
 ### b8 — Price Entity Selector & Configuration Fixes
 
@@ -125,7 +126,7 @@ Released through HACS at `46bc236`. See [b9 runtime verification](HANDOFF.md#b9-
 - [x] Add [five opt-in price and cost sensors](COST_ENGINE.md#price-and-cost-sensors) with stable IDs and localized names.
 - [x] Share the current local month across period selections and use the active contract and transfer window for the current price. Keep subscription and demand fees out of all three kWh prices.
 - [x] Verify the b10 financial references, negative prices, repricing, allocation, rollover, restart, missing data and HA registry behavior.
-- [ ] On an approved HACS build verify live spot updates, period independence, external calculations and restart. Measure Pi load and Recorder writes. Preserve the December close on 2027-01-01 at or after 01:00 local time.
+- [ ] On an approved HACS build verify live spot updates, period independence, external calculations and restart. Measure Pi load and Recorder writes. Preserve the December partial archive and verify the next eligible complete close.
 
 ### 2027.1.0b1 — Archive Recovery & Meter Calibration
 
@@ -137,7 +138,11 @@ Released through HACS at `46bc236`. See [b9 runtime verification](HANDOFF.md#b9-
 
 - [x] Inventory the separate Develco tracker in HA_Garaget at 6ea0fc8. Preserve field-level evidence, verified legacy totals and unknown values in a versioned supplement. Keep the strict CSV journal and CE ledger independent.
 - [x] Exercise later closes, interrupted completion, both languages, tracker conflicts and archive isolation.
-- [ ] After separate approval, check the December supplement, restart, CSV prefix, backups, later single append, live calibration, raw meter freshness, isolation and Pi load. Keep all earlier runtime checks open.
+- [x] Publish b2 via HACS at `f24c433`; verify December partial status, no pending/blocked months, verified cumulative totals, tracker provenance and unknown secondary fields in live HA.
+- [x] Verify identical original and active 756-byte CSV files, and persistence of the December partial record after restart.
+- [x] Verify positive meter calibration, raw/calibrated increments, retained offset and one history entry after restart.
+- [ ] Recheck baseline SHA-256 and backup files; verify first complete CSV append at the next eligible close, including that December does not block January.
+- [ ] Check visual presentation, negative calibration and reset, unchanged consumption/cost totals, raw meter freshness, isolation and Pi load. Keep all earlier runtime checks open.
 
 ### Stable — after verification
 - [ ] Obtain maintainer approval after runtime, persistence, performance, billing and migration checks.
