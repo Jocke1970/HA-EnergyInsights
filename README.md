@@ -2,8 +2,8 @@
 
 Home Assistant integration for advanced electricity usage, cost and historical energy insights.
 
-> **Development version** `2027.1.0b2` (unreleased)<br>
-> **HACS beta** `2027.1.0b1`<br>
+> **Development version** `2027.1.0b3`<br>
+> **HACS beta** `2027.1.0b3`<br>
 > **Latest stable:** **2026.10.0 / v2026.10.0**
 
 ## Partial archive and data quality

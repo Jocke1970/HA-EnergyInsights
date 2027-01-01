@@ -144,6 +144,11 @@ Released through HACS at `46bc236`. See [b9 runtime verification](HANDOFF.md#b9-
 - [ ] Recheck baseline SHA-256 and backup files; verify first complete CSV append at the next eligible close, including that December does not block January.
 - [ ] Check visual presentation, negative calibration and reset, unchanged consumption/cost totals, raw meter freshness, isolation and Pi load. Keep all earlier runtime checks open.
 
+### 2027.1.0b3 — Calibrated meter serialization
+
+- [x] Reproduce the states endpoint failure locally and verify HTTP 200 with fractional, zero and unavailable readings.
+- [ ] Verify REST and WebSocket updates on the Pi after the HACS upgrade.
+
 ### Stable — after verification
 - [ ] Obtain maintainer approval after runtime, persistence, performance, billing and migration checks.
 

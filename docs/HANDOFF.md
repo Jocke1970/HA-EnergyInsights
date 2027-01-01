@@ -1,6 +1,10 @@
-# Development handoff — 2027.1.0b2
+# Development handoff — 2027.1.0b3
 
-[2027.1.0b2](https://github.com/Jocke1970/HA-EnergyInsights/releases/tag/v2027.1.0b2) is the published HACS prerelease at `f24c433`. Main remains stable. Keep the automation and script off. Retain the independent tracker, utility meters, original CSV, active CSV and backups.
+[2027.1.0b2](https://github.com/Jocke1970/HA-EnergyInsights/releases/tag/v2027.1.0b2) was published at `f24c433`. Main remains stable. Keep the automation and script off. Retain the independent tracker, utility meters, original CSV, active CSV and backups.
+
+## 2027.1.0b3 calibrated meter API fix
+
+The Pi reported HTTP 500 on GET `/api/states` and WebSocket serialization errors. A local HTTP test using the HA states view and a simulated admin reproduced the Decimal failure. Only the exposed `raw_kwh` attribute now converts to a JSON number or null. Arithmetic and stored calibration events are unchanged. After HACS installation and restart, check the full state list, WebSocket logs and existing calibration without recalibrating. All earlier runtime checks remain open.
 
 ## December recovery
 
@@ -19,7 +23,7 @@ On 2027-01-01 the maintainer installed the published HACS beta on the Pi and res
 - A read-only `cmp -s` check confirmed the original and active CSVs were byte-identical and each remained 756 bytes. The full baseline SHA-256 and backup files were not rechecked during this b2 session. No new CSV row was written; `last_month` remained November and `month_count` remained 3.
 - Live meter calibration was reported successful using the physical meter reference: a positive offset was applied in `sensor.energy_insights_calibrated_meter`, with the original entity retained. The calibration history had one record. After restart the offset and single record persisted, and subsequent raw and calibrated readings increased by the same increment. Exact private meter readings and settlement amounts remain outside Git. Negative correction, reset, and independent verification of unchanged consumption/cost totals remain open.
 
-Leave b2 in ordinary operation. Keep the legacy automation and script off; retain the tracker, utility meters, CSVs and backups. Next scheduled close: January 2027 on **2027-02-01, no earlier than 01:00 HA local time**. Verify the first complete append if the evidence qualifies and confirm December's partial record does not block January. Visual checks (including unknown values, tracker label and both languages), backup verification, external writer audit, cost/price sensor behavior, invoice reconciliation and Pi/Recorder load remain open. No legacy retirement or stable promotion yet.
+Keep the legacy automation and script off; retain the tracker, utility meters, CSVs and backups. Next scheduled close: January 2027 on **2027-02-01, no earlier than 01:00 HA local time**. Verify the first complete append if the evidence qualifies and confirm December's partial record does not block January. Visual checks (including unknown values, tracker label and both languages), backup verification, external writer audit, cost/price sensor behavior, invoice reconciliation and Pi/Recorder load remain open. No legacy retirement or stable promotion yet.
 
 ## b11 price and cost sensors
 

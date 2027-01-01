@@ -139,8 +139,9 @@ class CalibratedMeter(SensorEntity):
 
     @property
     def extra_state_attributes(self):
+        raw = self.calibration.raw()
         return dict(
-            raw_kwh=self.calibration.raw(),
+            raw_kwh=float(raw) if raw is not None else None,
             last_calibration=self.calibration.history[-1],
             history_count=len(self.calibration.history),
         )

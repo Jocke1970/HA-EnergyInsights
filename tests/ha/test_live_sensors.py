@@ -266,6 +266,35 @@ class LiveSensorTests(RecoveryFixture):
         finally:
             await current.async_internal_will_remove_from_hass()
 
+    async def check_meter_api(self, eid):
+        """Use HA's real state-list serializer and a local authenticated request."""
+        from aiohttp import web
+        from aiohttp.test_utils import TestClient, TestServer
+        from homeassistant.components.api import APIStatesView
+        from homeassistant.components.http import KEY_HASS, KEY_HASS_USER
+
+        view = APIStatesView()
+
+        async def states(request):
+            request[KEY_HASS_USER] = Mock(is_admin=True)
+            return view.get(request)
+
+        app = web.Application()
+        app[KEY_HASS] = self.hass
+        app.router.add_get(view.url, states)
+        async with TestClient(TestServer(app)) as client:
+            for raw, expected in (("43.125", 43.125), ("0", 0), ("unavailable", None)):
+                self.hass.states.async_set(METER, raw, {"unit_of_measurement": "kWh"})
+                await self.hass.async_block_till_done()
+                async with client.get("/api/states") as response:
+                    self.assertEqual(response.status, 200)
+                    data = await response.json()
+                meter = next(item for item in data if item["entity_id"] == eid)
+                self.assertEqual(meter["attributes"]["raw_kwh"], expected)
+                self.assertEqual(meter["attributes"]["history_count"], 1)
+                compressed = self.hass.states.get(eid).as_compressed_state_json
+                self.assertIn(eid, json.loads(b"{" + compressed + b"}"))
+
     async def test_real_ha_platform_registers_stable_ids_and_localized_names(self):
         loader.async_setup(self.hass)
         integration = await self.hass.async_add_executor_job(
@@ -347,6 +376,7 @@ class LiveSensorTests(RecoveryFixture):
                     )
                     await self.hass.async_block_till_done()
                     self.assertEqual(D(self.hass.states.get(eid).state), 46)
+                    await self.check_meter_api(eid)
                 coordinator.last_update_success = False
                 coordinator.async_update_listeners()
                 self.assertEqual(

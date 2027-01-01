@@ -6,7 +6,7 @@ from datetime import timedelta
 
 DOMAIN = "energy_insights"
 NAME = "Energy Insights"
-VERSION = "2027.1.0b2"
+VERSION = "2027.1.0b3"
 
 CONF_CONTRACT_CORRECTIONS = "contract_corrections"
 CONF_CONTRACT_HISTORY = "contract_history"
