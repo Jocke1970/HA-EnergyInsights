@@ -149,6 +149,13 @@ Released through HACS at `46bc236`. See [b9 runtime verification](HANDOFF.md#b9-
 - [x] Reproduce the states endpoint failure locally and verify HTTP 200 with fractional, zero and unavailable readings.
 - [ ] Verify REST and WebSocket updates on the Pi after the HACS upgrade.
 
+### 2027.1.0b4 — Meter Synchronization & Energy Recovery
+
+- [x] Add administrator preview and confirmation, signed calibration comparison with positive loss only, immutable event revisions, elapsed-time allocation and separate estimated CE presentation.
+- [x] Add the collapsed bilingual meter panel and synthetic layout, restart and period tests. Inspect HA_Garaget, ZHA and Toolkit and document [external dependencies](METER_SYNC.md).
+- [ ] After approval verify the recovery and dashboard on the Pi, including archive isolation, previous CE revisions, startup and January close. Check actual ZHA status and report freshness.
+- [ ] Keep direct device synchronization blocked until every downstream consumer can exclude a technical jump and an independent physical readback is verified. No changes to HA_Garaget or Device Maintenance are included.
+
 ### Stable — after verification
 - [ ] Obtain maintainer approval after runtime, persistence, performance, billing and migration checks.
 

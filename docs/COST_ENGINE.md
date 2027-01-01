@@ -1,4 +1,4 @@
-# Electricity costs in 2027.1.0b1
+# Electricity costs in 2027.1.0b4
 
 ## Enabling the calculation
 
@@ -312,3 +312,13 @@ For a separate manual recalculation without changing a saved version, choose **R
 The existing tax tests cover 31 December 2026 and 1 January 2027. Standard rates remain 0.360 and 0.362 SEK/kWh before VAT. Regional rates remain 0.264 and 0.266. Manual terms expire at year end.
 
 Archive recovery shares the counter consistency check with energy recovery. It consumes only legacy cost counters. It never uses estimated CE allocations or changes finalized revisions. Display calibration stores signed offsets separately and leaves the five independent price and cost sensors on their original inputs. See [calibration](../README.md#archive-recovery-and-meter-calibration).
+
+## Manual energy adjustments in b4
+
+The atomic HA Store `energy_insights.manual_energy.<entry_id>` holds append-only changes with stable ID, revision, source, UTC interval, local timestamps, method, input evidence, decimal quantity, quality, reason, optional comment and registration time. A new preview replaces the previous pending token. Restart invalidates tokens. Confirmation checks the user context, expiry and previous store image, then reads the saved result back. Only the latest active revision for the configured meter contributes. A different meter never inherits a correction.
+
+Intervals are half-open. Cumulative decimal shares use elapsed UTC seconds, including short and long local days. The local date selects the contract, billing share and tax. Hour boundaries split transfer windows. For a spot agreement the preview requests price metadata and two bounded statistics series, five-minute and hourly, across the affected hours only. Spot previews spanning over 366 rounded days are refused. Saved price evidence is clipped to the correction interval. Missing evidence leaves the variable amount incomplete. Re-preview the same ID if more spot evidence is available. Monthly area contracts use the existing settlement facts. No recurring Recorder or Zigbee read was added.
+
+The raw CE daily ledger and revision pointers remain unchanged. After the ordinary meter calculation, the projection prices extra variable usage on a copy, preserving original coverage, fixed charges and demand candidates. A second settlement of the original facts supplies the comparison for `correction_gross_sek`. Negative variable prices can reduce the gross total. An incompatible tariff basis or incomplete required inputs withhold a complete cost. CE applies the existing five-minute cutoff, so the latest part of a correction can appear later. The forecast continues to use completed days.
+
+`measured_kwh` is unchanged. The report adds `manual_kwh` and `corrected_kwh` for affected days or periods. Billed energy follows the agreement. The two average-price sensors divide variable charges by corrected metered usage. Current instantaneous price is independent. Legacy totals and their original price denominators remain unchanged. The statistics entity exposes `manual_energy` with affected local days and `meter` with display and revision history. Neither attribute is recorded. Missing raw readings remain unknown. The chart chooses one energy value per month and retains separate CE and legacy cost sources.

@@ -418,6 +418,51 @@
     "reset_calibration": {
       "name": "Reset calibration",
       "description": "Clear the offset and retain history."
+    },
+    "preview_energy_correction": {
+      "name": "Preview energy correction",
+      "description": "Enter start, end, reason and one quantity method. To revoke, supply only the ID and revoke flag.",
+      "fields": {
+        "start": {
+          "name": "Start, local ISO time"
+        },
+        "end": {
+          "name": "End, local ISO time"
+        },
+        "energy_kwh": {
+          "name": "Missing energy (kWh)"
+        },
+        "average_w": {
+          "name": "Average power (W)"
+        },
+        "offset_pair": {
+          "name": "Index of the later of two consecutive calibrations"
+        },
+        "confirm_offset": {
+          "name": "I verified that the difference represents missing energy"
+        },
+        "reason": {
+          "name": "Reason"
+        },
+        "comment": {
+          "name": "Private comment"
+        },
+        "correction_id": {
+          "name": "Existing ID to edit or revoke"
+        },
+        "revoke": {
+          "name": "Revoke this entry"
+        }
+      }
+    },
+    "confirm_energy_correction": {
+      "name": "Confirm energy correction",
+      "description": "Save the reviewed revision within ten minutes.",
+      "fields": {
+        "token": {
+          "name": "Token from the preview"
+        }
+      }
     }
   },
   "exceptions": {
@@ -429,6 +474,9 @@
     },
     "calibration_failed": {
       "message": "Calibration failed. Check readings, unit and storage."
+    },
+    "correction_failed": {
+      "message": "Correction blocked ({reason}). Check times, quantity, overlap and confirmation token."
     }
   }
 }

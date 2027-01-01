@@ -2,9 +2,17 @@
 
 Home Assistant integration for advanced electricity usage, cost and historical energy insights.
 
-> **Development version** `2027.1.0b3`<br>
+> **Development version** `2027.1.0b4` (unreleased)<br>
 > **HACS beta** `2027.1.0b3`<br>
 > **Latest stable:** **2026.10.0 / v2026.10.0**
+
+## Meter and calibration
+
+Open **Meter & calibration** to inspect the raw counter, calibrated display, calibration history and energy adjustments. A changed display offset never adds consumption. The statistics entity retains measured energy. The card shows the corrected quantity when an approved adjustment applies.
+
+Administrators can use **Developer Tools → Actions** to run `energy_insights.preview_energy_correction` and review the local interval, reason, quantity and daily split. Enter missing kWh, average W or an explicitly confirmed pair of consecutive calibration offsets. Use the returned token with `energy_insights.confirm_energy_correction` within ten minutes. Preview again with the same correction ID to replace it, or send only the ID and `revoke: true` to revoke it. [Examples and safeguards in Swedish](docs/METER_SYNC.md).
+
+The estimated split affects eligible CE calculations. External legacy costs, Recorder, peak readings and CSV remain independent. **Physical counter synchronization is blocked** because other consumers would treat a technical step as consumption. No ZHA Toolkit dependency or Zigbee write is included.
 
 ## Partial archive and data quality
 

@@ -38,6 +38,10 @@ def check(page, output):
                 problems = page.evaluate("o=>{render(o);return check(o)}", opts)
                 if problems:
                     errors.append(f"{width} {dark} {language} b6 {problems}")
+                meter = dict(opts, meter=True, sections=[*ALL,"meter"])
+                problems = page.evaluate("o=>{render(o);return check(o)}", meter)
+                if problems:
+                    errors.append(f"{width} {dark} {language} meter {problems}")
                 partial = dict(opts, partialArchive=True)
                 problems = page.evaluate("o=>{render(o);return check(o)}", partial)
                 if problems:
@@ -49,6 +53,7 @@ def check(page, output):
                         errors.append(f"{width} {dark} {language} b10 {status} {problems}")
         theme = "dark" if dark else "light"
         for name, status, sections in [
+            ("meter", "estimated", ["meter"]),
             ("overview", "incomplete", []),
             ("costs", "estimated", ["costs"]),
             ("history", "incomplete", ["history"]),
@@ -64,6 +69,7 @@ def check(page, output):
                     "status": status,
                     "sections": sections,
                     "mixed": name == "mixed",
+                    "meter": name == "meter",
                     "recovery": name == "quality",
                 },
             )
@@ -87,7 +93,7 @@ def check(page, output):
         assert page.locator("output").first.text_content()
     assert not errors, json.dumps(errors, ensure_ascii=False, indent=2)
     print(
-        "72 width/theme/mode combinations and 36 b6 combinations passed, 72 b10 combinations passed, 36 partial combinations passed, plus long history, scrolling and keyboard checks"
+        "72 width/theme/mode combinations and 36 b6 combinations passed, 72 b10 combinations passed, 36 partial and 36 meter combinations passed, plus long history, scrolling and keyboard checks"
     )
 
 

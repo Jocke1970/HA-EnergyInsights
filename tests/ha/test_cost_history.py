@@ -589,3 +589,39 @@ class LedgerTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(blocked["total_sek"])
         self.assertIn("transfer_interval", blocked["issues"])
         self.assertEqual(corrected.records["2026-12-01@0"], saved)
+
+    async def test_correction_overlay_preserves_frozen_spot_day_without_recorder_reads(
+        self,
+    ):
+        from copy import deepcopy
+        from custom_components.energy_insights.manual_services import spot_snapshot
+
+        ledger = self.ledger()
+        raw = await ledger.async_period(START, END, NOW)
+        original = deepcopy(ledger.records)
+        overlay = dict(
+            id="id",
+            revision=1,
+            start=int(START.timestamp()),
+            end=int(START.timestamp()) + 3600,
+            kwh="2",
+            timezone="UTC",
+        )
+        coordinator = SimpleNamespace(
+            config_entry=self.entry,
+            _costs=ledger,
+            _statistics=AsyncMock(side_effect=[readings(-100), {}]),
+        )
+        overlay["prices"] = await spot_snapshot(coordinator, overlay, ["2026-12-01"])
+        self.assertEqual(coordinator._statistics.await_count, 2)
+        restarted = self.ledger()
+        restarted.corrections = [overlay]
+        for _ in range(2):
+            report = await restarted.async_period(START, END, NOW)
+            self.assertEqual(report["correction_gross_sek"], -1.6)
+            self.assertEqual(report["total_sek"], 488)
+            self.assertEqual(report["status"], "estimated")
+            self.assertEqual(restarted.records, original)
+        restarted.corrections = []
+        self.assertEqual(await restarted.async_period(START, END, NOW), raw)
+        restarted.statistics.assert_not_awaited()

@@ -4,8 +4,9 @@ from calendar import monthrange
 from collections import defaultdict
 from datetime import date
 
-from .contracts import PriceModel, active_on
+from .contracts import ContractHistory, PriceModel, active_on
 from .cost_engine import bounds, summarize
+from .manual_energy import corrected_day
 
 
 def contract_details(history, day):
@@ -67,16 +68,22 @@ def month_summary(month, rows, expected_days, seconds, *, summary=None):
     return item
 
 
-def archived_months(records, revisions, tz, current_month, history_start):
+def archived_months(
+    records, revisions, tz, current_month, history_start, corrections=(), terms=None
+):
     """Group once per ledger change. Ignore superseded revisions and open months."""
     months = defaultdict(list)
+    if corrections:
+        history = ContractHistory.from_dict(terms) if terms else ContractHistory()
     for key, row in records.items():
         stamp = row["day"]
         month = stamp[:7]
         if not history_start <= month < current_month or not row["closed"]:
             continue
         if key == f"{stamp}@{revisions.get(month, 0)}":
-            months[month].append(row)
+            months[month].append(
+                corrected_day(row, corrections, history, tz) if corrections else row
+            )
     # Do not revert to an old total while a correction has no saved days.
     for month in revisions:
         if history_start <= month < current_month:

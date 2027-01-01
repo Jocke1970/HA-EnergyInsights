@@ -1,4 +1,4 @@
-const ENERGY_INSIGHTS_CARD_VERSION = "2027.1.0b3";
+const ENERGY_INSIGHTS_CARD_VERSION = "2027.1.0b4";
 
 // A dashboard may still use the old IDs after a registry migration, or vice versa.
 const ENERGY_INSIGHTS_ALIASES = {
@@ -87,6 +87,8 @@ const EI_LABELS = {
   waiting_for_recorder: ["Väntar på Recorder", "Waiting for Recorder"],
   cost_history_unavailable: ["Kostnadshistorik saknas", "Cost history unavailable"],
   spot_interval: ["Grova prisintervall", "Coarse spot intervals"],
+  manual_energy: ["Manuell energikorrigering", "Manual energy adjustment"],
+  correction_basis: ["Korrigeringens underlag avviker", "Correction basis mismatch"],
   energy_split: ["Fördelad förbrukning", "Consumption split across intervals"],
   preliminary_monthly_price: ["Preliminärt månadspris", "Preliminary monthly price"],
 };
@@ -173,7 +175,7 @@ class EnergyInsightsCard extends EnergyInsightsElement {
     this._hass = null;
     this._signature = "";
     this._basis = "gross";
-    this._expanded = { costs: false, quality: false, stats: false, prices: false, history: false };
+    this._expanded = { meter: false, costs: false, quality: false, stats: false, prices: false, history: false };
     this.shadowRoot.addEventListener("click", (event) => this._handleClick(event));
     this.shadowRoot.addEventListener("change", (event) => this._handleChange(event));
   }
@@ -191,6 +193,7 @@ class EnergyInsightsCard extends EnergyInsightsElement {
       ...config,
     };
     this._expanded = {
+      meter: false,
       costs: false,
       quality: false,
       stats: Boolean(this._config.stats_expanded),
@@ -225,6 +228,7 @@ class EnergyInsightsCard extends EnergyInsightsElement {
     let size = 6;
     if (this._expanded?.costs) size += 8;
     if (this._expanded?.quality) size += 7;
+    if (this._expanded?.meter) size += 6;
     if (this._expanded?.stats) size += 3;
     if (this._config?.show_price_records !== false && this._expanded?.prices) size += 4;
     if (this._expanded?.history) size += 9;
@@ -651,6 +655,54 @@ class EnergyInsightsCard extends EnergyInsightsElement {
     return this._accordion("quality", eyebrow, title, summary, body);
   }
 
+  _meterAccordion(attrs) {
+    const meter = attrs.meter;
+    if (!meter?.source) return "";
+    const t = this._t.bind(this);
+    const kwh = value => this._unit(value, "kWh", 3);
+    const adjustments = attrs.manual_energy;
+    const history = meter.calibrations || [];
+    const latest = history.at(-1);
+    const title = t("Elmätare & kalibrering", "Meter & calibration");
+    const summary = kwh(meter.calibrated_kwh ?? meter.raw_kwh);
+    let body = "";
+    if (this._expanded.meter) {
+      const changes = meter.corrections || [];
+      const origins = {
+        energy_kwh: t("Manuell", "Manual"),
+        average_w: t("Medeleffekt", "Average power"),
+        offset_pair: t("Bekräftad differens", "Confirmed difference"),
+      };
+      body = this._row(t("Rå mätarställning", "Raw reading"), kwh(meter.raw_kwh)) +
+        this._row(t("Kalibrerad", "Calibrated"), kwh(meter.calibrated_kwh)) +
+        this._row(t("Aktiv offset", "Active offset"), kwh(meter.offset_kwh)) +
+        this._row(t("Senaste kalibrering", "Last calibration"), this._formatDateTime(latest?.timestamp)) +
+        this._row(t("Fysisk synkronisering", "Physical sync"), t("Spärrad", "Blocked")) +
+        this._row(t("Uppmätt i perioden", "Measured in period"), kwh(attrs.energy_kwh), "subtotal") +
+        this._row(t("Tillägg", "Added energy"), kwh(adjustments?.added_kwh ?? 0)) +
+        this._row(t("Korrigerat", "Corrected"), kwh(adjustments?.corrected_kwh ?? attrs.energy_kwh)) +
+        this._row(t("Uppskattat tillägg · CE", "Estimated adjustment · CE"),
+          this._unit(attrs.calculated_cost?.correction_gross_sek)) +
+        this._qualityList(t("Mätkälla", "Meter source"), [["ID", meter.source]]) +
+        this._qualityList(t("Kalibreringshistorik", "Calibration history"), history.slice().reverse().map(c =>
+          ["#" + c.index + " · " + this._formatDateTime(c.timestamp),
+           (c.reference_kwh == null ? t("Återställd", "Reset") : kwh(c.raw_kwh) + " → " + kwh(c.reference_kwh)) +
+           " · offset " + kwh(c.offset_kwh)])) +
+        this._qualityList(t("Energi · jämn fördelning, uppskattad", "Energy · uniform split, estimated"),
+          changes.slice().reverse().map(e => [
+            e.id + " · v" + e.revision,
+            (changes.some(next => next.id === e.id && next.revision > e.revision) ? t("Ersatt", "Superseded")
+              : e.active ? t("Aktiv", "Active") : t("Återkallad", "Revoked")) +
+            " · " + kwh(e.kwh) + " · " + origins[Object.keys(e.input)[0]] +
+            " · " + this._formatDateTime(e.start_local) + " – " + this._formatDateTime(e.end_local) +
+            " · " + e.reason])) +
+        this._qualityList(t("Dygn · uppmätt → korrigerat", "Day · measured → corrected"),
+          Object.entries(adjustments?.days || {}).map(([day, item]) =>
+            [day, kwh(item.measured_kwh) + " → " + kwh(item.corrected_kwh)]));
+    }
+    return this._accordion("meter", t("Mätdata", "Readings"), title, summary, body);
+  }
+
   _statsAccordion(attrs) {
     const body =
       '<div class="stats-grid">' +
@@ -829,7 +881,8 @@ class EnergyInsightsCard extends EnergyInsightsElement {
     const updated = this._formatUpdated(statsEntity.last_updated);
 
     const energy = Object.hasOwn(attrs, "energy_kwh") ? attrs.energy_kwh : statsEntity.state;
-    const energyValue = this._formatNumber(energy, 2);
+    const adjusted = attrs.manual_energy?.added_kwh > 0;
+    const energyValue = this._formatNumber(adjusted ? attrs.manual_energy.corrected_kwh : energy, 2);
     const current = period === this._currentMonth(attrs);
     const ce = attrs.calculated_cost;
     const usable = this._usable(ce, ce?.total_sek);
@@ -871,7 +924,7 @@ class EnergyInsightsCard extends EnergyInsightsElement {
         '<section class="overview">' +
           this._moreInfoButton(
             "energy-hero",
-            '<span class="hero-top"><span class="hero-icon"><ha-icon icon="mdi:lightning-bolt"></ha-icon></span><span>' + this._t("Förbrukning", "Consumption") + '</span></span>' +
+            '<span class="hero-top"><span class="hero-icon"><ha-icon icon="mdi:lightning-bolt"></ha-icon></span><span>' + (adjusted ? this._t("Korrigerad", "Corrected") : this._t("Förbrukning", "Consumption")) + '</span></span>' +
             '<span class="hero-number">' + this._escape(energyValue) + '<small>kWh</small></span>' +
             '<span class="hero-bottom">' +
               '<span class="hero-meta">' +
@@ -908,11 +961,14 @@ class EnergyInsightsCard extends EnergyInsightsElement {
         (usable ? this._split(ce.breakdown?.gross) : ce ?
           '<div class="notice"><ha-icon icon="mdi:information-outline"></ha-icon>' +
             this._escape(this._incompleteReason(ce)) + '</div>' : "") +
+        (adjusted && !usable ? '<div class="notice"><ha-icon icon="mdi:information-outline"></ha-icon>' +
+          this._t("Legacybelopp och snittpris gäller uppmätt energi.", "Legacy totals and average price use measured energy.") + "</div>" : "") +
         (this._archiveRow(attrs)?.archive_status === "partial"
           ? '<div class="notice"><ha-icon icon="mdi:archive-outline"></ha-icon>' +
             this._t("Partiellt arkiv · Verifierade legacybelopp", "Partial archive · Verified legacy totals") + "</div>" : "") +
         this._costAccordion(ce, usable) +
         this._statsAccordion(attrs) +
+        this._meterAccordion(attrs) +
         this._priceAccordion(attrs) +
         this._historyAccordion(attrs) +
         this._quality(attrs, ce, usable, energy) +
@@ -1187,7 +1243,7 @@ class EnergyInsightsHistoryCard extends EnergyInsightsElement {
   }
 
   _series({ legacy, ce }, kind) {
-    if (kind === "energy") return { primary: legacy?.energy_kwh };
+    if (kind === "energy") return { primary: legacy?.corrected_kwh ?? legacy?.energy_kwh };
     if (this._usable(ce, ce?.total)) {
       if (kind === "price") return { average: ce.average };
       if (["retail", "grid", "tax"].every(key => this._valid(ce[key]))) {
@@ -1225,7 +1281,7 @@ class EnergyInsightsHistoryCard extends EnergyInsightsElement {
     });
     const decimals = kind === "price" ? 3 : 2;
     const source = col => {
-      if (kind === "energy") return "";
+      if (kind === "energy") return col.legacy?.manual_kwh ? t("Korrigerad", "Corrected") : "";
       if (!("gross" in col.series)) return "CE · " + this._label(col.ce.status);
       const legacy = col.points.length ? t("Befintlig", "Legacy") : t("Saknas", "Unavailable");
       return legacy + (col.ce ? t(" · CE ofullständig", " · CE incomplete") : "");

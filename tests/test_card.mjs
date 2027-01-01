@@ -348,3 +348,20 @@ test("partial legacy quality stays separate from CE in both languages", () => {
     assert.deepEqual(history._series(item,"energy"),{primary:10});
   }
 });
+
+test("meter opens explicitly and separates raw, estimated and revoked entries", () => {
+  for (const language of ["sv","en"]) {
+    const card = dashboard({meter:{source:"sensor.meter",raw_kwh:15,calibrated_kwh:14,offset_kwh:-1,
+      calibrations:[{index:1,timestamp:"2026-12-03T14:00:00Z",raw_kwh:"15",reference_kwh:"14",offset_kwh:"-1"}],
+      corrections:[{id:"id",revision:1,active:false,input:{energy_kwh:"1"},reason:"<x>",kwh:"1"}]},
+      manual_energy:{corrected_kwh:12,added_kwh:1}}, "2026-12", language);
+    assert.match(html(card), /data-section="meter" aria-expanded="false"/);
+    click(card,"meter");
+    assert.match(html(card),language==="sv"?/Återkallad/:/Revoked/);
+    assert.match(html(card),language==="sv"?/Spärrad/:/Blocked/);
+    assert.match(html(card), /&lt;x&gt;/);
+    assert.doesNotMatch(html(card), /NaN|undefined|<x>/);
+    click(card,"meter");
+    assert.doesNotMatch(html(card), /&lt;x&gt;/);
+  }
+});

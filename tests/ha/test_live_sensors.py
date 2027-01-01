@@ -467,3 +467,93 @@ class LiveSensorTests(RecoveryFixture):
         self.assertEqual(data.peak_power_kw, 3.15)
         self.assertEqual(data.calculated_cost["total_sek"], 918.96)
         self.assertEqual(entities["monthly_cost"].native_value, 524.08)
+
+    async def test_manual_recovery_in_live_costs_history_and_json(self):
+        coordinator, entities = await self.entities()
+        self.hass.states.async_set(METER, "345", {"unit_of_measurement": "kWh"})
+        await coordinator.calibration.apply(344)
+        await coordinator.calibration.apply(346)
+        data = dict(
+            start="2026-12-05 13:15",
+            end="2026-12-05 15:15",
+            reason="pulse",
+            offset_pair=2,
+            confirm_offset=True,
+        )
+        preview = await coordinator.manual.preview(coordinator, data, None)
+        self.assertEqual(D(preview["proposal"]["kwh"]), 2)
+        await coordinator.manual.confirm(preview["token"], None)
+        original = coordinator.data.calculated_cost
+        calls = len(self.calls)
+        coordinator.data = await coordinator._async_update_data()
+        report = coordinator.data.calculated_cost
+        self.assertEqual(report["manual_kwh"], 2)
+        self.assertEqual(report["measured_kwh"], original["measured_kwh"])
+        self.assertAlmostEqual(report["corrected_kwh"], original["measured_kwh"] + 2)
+        self.assertEqual(report["correction_gross_sek"], 6.62)
+        self.assertGreater(report["forecast_month_sek"], original["forecast_month_sek"])
+        self.assertEqual(len(self.calls), calls)
+        attrs = entities["statistics"].extra_state_attributes
+        self.assertEqual(attrs["meter"]["physical_sync"], "blocked")
+        self.assertEqual(attrs["meter"]["offset_kwh"], 1)
+        self.assertEqual(attrs["meter"]["raw_kwh"], 345)
+        self.assertEqual(attrs["manual_energy"]["added_kwh"], 2)
+        self.hass.states.async_set("sensor.fixture", "1", attrs)
+        state = self.hass.states.get("sensor.fixture")
+        self.assertIn(b"manual_energy", state.as_dict_json)
+        self.assertIn(b"manual_energy", state.as_compressed_state_json)
+        self.assertEqual(self.hass.states.get(METER).state, "345")
+
+    async def test_daily_month_year_correction_no_legacy_or_peak_change(self):
+        coordinator = self.coordinator("2026-12")
+        coordinator._costs = None
+        coordinator.calibration = Mock(history=[])
+        start = int(DEC.timestamp())
+
+        async def stats(ids, left, right, period, types, *rest):
+            if period == "hour":
+                return {"sensor.power": [{"start": start, "max": 3.0}]}
+            if period == "day":
+                return {
+                    METER: [
+                        {"start": start + i * 86400, "change": 1} for i in range(14)
+                    ]
+                }
+            return {
+                METER: [{"start": start, "change": 14}],
+                "sensor.gross": [{"start": start, "change": 70}],
+            }
+
+        coordinator._statistics = AsyncMock(side_effect=stats)
+        self.entry.data["cost_gross_total"] = "sensor.gross"
+        preview = await coordinator.manual.preview(
+            coordinator,
+            dict(
+                start="2026-12-01 23:30",
+                end="2026-12-02 01:30",
+                energy_kwh=4,
+                reason="pulse",
+            ),
+            None,
+        )
+        await coordinator.manual.confirm(preview["token"], None)
+        for period in ("2026-12", "2026"):
+            coordinator.selected_period = period
+            coordinator._statistics.reset_mock()
+            data = await coordinator._async_update_data()
+            self.assertEqual(data.manual_energy["corrected_kwh"], 18)
+            self.assertEqual(
+                data.manual_energy["days"]["2026-12-01"]["corrected_kwh"], 2
+            )
+            self.assertEqual(
+                data.manual_energy["days"]["2026-12-02"]["corrected_kwh"], 4
+            )
+            self.assertEqual(data.energy_kwh, 14)
+            self.assertEqual(data.cost_gross, 70)
+            self.assertEqual(data.average_price_gross, 5)
+            self.assertEqual(data.peak_power_kw, 3)
+            self.assertEqual(data.monthly_history[-1]["corrected_kwh"], 18)
+            self.assertEqual(coordinator._statistics.await_count, 4)
+            if period == "2026-12":
+                self.assertEqual(data.average_kwh_per_day, 1.29)
+                self.assertEqual(data.forecast_month_kwh, 39.9)

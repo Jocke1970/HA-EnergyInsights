@@ -842,3 +842,118 @@ class ArchiveTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(row["peak_power_kw"])
         self.assertEqual(row["field_quality"]["peak_power_kw"], "unknown")
         self.assertEqual(self.target.read_bytes(), ORIGINAL)
+
+    async def test_manual_admin_preview_confirm_revise_revoke_restart(self):
+        import json
+        from custom_components.energy_insights.manual_services import (
+            register_manual,
+            ManualLedger,
+        )
+        from homeassistant.util import dt as dt_util
+
+        ledger = ManualLedger(self.hass, self.entry)
+        coordinator = self.entry.runtime_data = SimpleNamespace(
+            manual=ledger,
+            calibration=SimpleNamespace(history=[]),
+            history_start=FIRST,
+            _costs=None,
+            async_request_refresh=AsyncMock(),
+        )
+        self.hass.config_entries = SimpleNamespace(async_entries=lambda _: [self.entry])
+        register_manual(self.hass)
+        self.enterContext(patch.object(dt_util, "now", return_value=NOW))
+
+        async def preview(**kw):
+            return await self.hass.services.async_call(
+                "energy_insights",
+                "preview_energy_correction",
+                kw,
+                blocking=True,
+                return_response=True,
+            )
+
+        async def confirm(token):
+            await self.hass.services.async_call(
+                "energy_insights",
+                "confirm_energy_correction",
+                {"token": token},
+                blocking=True,
+            )
+
+        params = dict(
+            start="2026-12-20 23:00",
+            end="2026-12-21 01:00",
+            reason="battery",
+            average_w=500,
+            comment="test",
+        )
+        first = await preview(**params)
+        json.dumps(first)
+        self.assertEqual(first["daily_kwh"], {"2026-12-20": "0.5", "2026-12-21": "0.5"})
+        self.assertEqual(first["physical_sync"], "blocked")
+        self.assertFalse(ledger.current())
+        with self.assertRaises(ServiceValidationError):
+            await confirm("wrong")
+        await confirm(first["token"])
+        with self.assertRaises(ServiceValidationError):
+            await confirm(first["token"])
+        for start in ("2026-12-20 23:00", "2026-12-20 23:30"):
+            with self.assertRaises(ServiceValidationError):
+                await preview(**dict(params, start=start))
+        cid = first["proposal"]["id"]
+        second = await preview(**dict(params, average_w=750, correction_id=cid))
+        await confirm(second["token"])
+        coordinator.manual = ledger = ManualLedger(self.hass, self.entry)
+        await ledger.load()
+        self.assertEqual(len(ledger.events), 2)
+        self.assertEqual([e["kwh"] for e in ledger.current()], ["1.5"])
+        third = await preview(correction_id=cid, revoke=True)
+        with patch.object(ledger.store, "async_save", side_effect=OSError):
+            with self.assertRaises(OSError):
+                await ledger.confirm(third["token"], None)
+        self.assertEqual(len(ledger.current()), 1)
+        await confirm((await preview(correction_id=cid, revoke=True))["token"])
+        restarted = ManualLedger(self.hass, self.entry)
+        await restarted.load()
+        self.assertEqual(len(restarted.events), 3)
+        self.assertFalse(restarted.current())
+        self.assertEqual(self.source.read_bytes(), ORIGINAL)
+        self.stats.assert_not_awaited()
+        self.assertFalse(
+            self.hass.services.has_service("energy_insights", "sync_meter")
+        )
+
+    async def test_interrupted_preview_cannot_commit_or_reset_calibration(self):
+        from custom_components.energy_insights.manual_services import ManualLedger
+        from custom_components.energy_insights.calibration import Calibration
+        from homeassistant.util import dt as dt_util
+
+        self.enterContext(patch.object(dt_util, "now", return_value=NOW))
+        self.hass.states.async_set(
+            "sensor.meter", "100", {"unit_of_measurement": "kWh"}
+        )
+        cal = Calibration(self.hass, self.entry, Mock(), None)
+        await cal.apply(105)
+        coordinator = SimpleNamespace(calibration=cal, history_start=FIRST, _costs=None)
+        ledger = ManualLedger(self.hass, self.entry)
+        params = dict(
+            start="2026-12-01 12:00",
+            end="2026-12-01 12:45",
+            reason="pulse",
+            energy_kwh="1",
+        )
+        preview = await ledger.preview(coordinator, params, "admin")
+        restarted = ManualLedger(self.hass, self.entry)
+        with self.assertRaises(ValueError):
+            await restarted.confirm(preview["token"], "admin")
+        with self.assertRaises(ValueError):
+            await ledger.confirm(preview["token"], "someone_else")
+        with patch(
+            "custom_components.energy_insights.manual_services.monotonic",
+            return_value=float("inf"),
+        ):
+            with self.assertRaises(ValueError):
+                await ledger.confirm(preview["token"], "admin")
+        self.assertEqual(cal.sensor.native_value, 105)
+        self.assertFalse(ledger.current())
+        self.assertEqual(len(cal.history), 1)

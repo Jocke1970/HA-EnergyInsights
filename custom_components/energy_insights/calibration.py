@@ -29,7 +29,10 @@ def register_calibration(hass):
             raise ServiceValidationError(
                 translation_domain=DOMAIN, translation_key="calibration_failed"
             )
-        await entries[0].runtime_data.calibration.apply(call.data.get("reference_kwh"))
+        coordinator = entries[0].runtime_data
+        await coordinator.calibration.apply(call.data.get("reference_kwh"))
+        if hasattr(coordinator, "async_update_listeners"):
+            coordinator.async_update_listeners()
 
     for action, fields in (
         (

@@ -172,3 +172,9 @@ Observerat i december var 3 150 W den 31 december kl. 18.00. B2 kontrollerar eff
 1. Läs `archive.complete_months`, `partial_months`, `partial_quality` och `blocked_months` på statistikentiteten. De två första visar CSV respektive sparade partiella månader. Den sista visar spärrade försök, även om en äldre verifierad post fortfarande finns kvar. `month_count` räknar CSV-rader. `pending_months` räknar månader utan bokslut.
 2. Välj december och granska Förbrukningsprofil samt Avtal & datakvalitet. Kontrollera att legacybeloppen är verifierade, lägsta dygn visas som streck och eventuell trackerobservation är märkt. Kontrollera även CE och historiken.
 3. Kontrollera att ett partiellt bokslut lämnar båda CSV-filerna och säkerhetskopiorna orörda. Jämför de 756 ursprungliga byten enligt avsnitt 5. Upprepa efter omstart. Verifiera nästa kompletta månad separat. Redigera aldrig CSV, Store eller Recorder manuellt.
+
+## 9. Manuella energikorrigeringar i b4
+
+[Manuella poster](METER_SYNC.md) påverkar visad energi och kostnadsberäkning separat. Arkivet får samma rådata, mätarställningar, legacy-kostnader och Utility Meters som tidigare. En korrigerad månad kan därför visa högre energi i kortet än i den verifierade CSV-raden. Ingen manuell post ingår i CSV:s kontroll av ändpunkter eller dygns- och effektrekord. Decemberpostens kvalitet ändras inte. Korrigeringar skrivs i ett annat Store än arkivjournalen.
+
+Vid ett faktiskt tekniskt räknarhopp måste bokslutet stoppas för separat avstämning. Samma hopp kan finnas både i Recorder och Utility Meters. En manuell energipost får aldrig användas för att dölja en sådan konflikt. Se synkroniseringsproceduren före vidare åtgärd.

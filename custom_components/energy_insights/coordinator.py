@@ -43,6 +43,8 @@ from .cost_history import CostHistory
 from .cost_intervals import Interval, number
 from .dashboard import contract_details
 from .live_prices import LiveMonth
+from .manual_energy import amount, daily
+from .manual_services import ManualLedger
 from .tariffs import price_integral
 
 _LOGGER = logging.getLogger(__name__)
@@ -152,6 +154,7 @@ class EnergyInsightsData:
     energy_as_of: str | None = None
     live_month: LiveMonth | None = None
     live_issues: tuple[str, ...] = ()
+    manual_energy: dict | None = None
 
 
 def _history_start(value: str) -> datetime:
@@ -466,6 +469,7 @@ class EnergyInsightsCoordinator(DataUpdateCoordinator[EnergyInsightsData]):
     def __init__(self, hass: HomeAssistant, entry: ConfigEntry) -> None:
         """Initialize the coordinator."""
         self.config_entry = entry
+        self.manual = ManualLedger(hass, entry)
         self._costs = (
             CostHistory(hass, entry, self._statistics)
             if entry.data.get(CONF_COST_ENGINE) is True
@@ -1147,6 +1151,89 @@ class EnergyInsightsCoordinator(DataUpdateCoordinator[EnergyInsightsData]):
             price_high_month = row["max_net_price_sek_kwh"]
             price_high_month_time = row["max_net_price_hour"]
 
+        await self.manual.load()
+        events = self.manual.current()
+        if self._costs:
+            self._costs.corrections = events
+        manual_energy = None
+        if events:
+            allocations = daily(events, tz)
+            extra = amount(events, int(start_ts), int(end_ts))
+            measured_days = {}
+            for item in day_stats.get(energy_id, []):
+                if (
+                    start_ts <= item["start"] < end_ts
+                    and item.get("change") is not None
+                ):
+                    measured_days[
+                        datetime.fromtimestamp(item["start"], tz).date().isoformat()
+                    ] = float(item["change"])
+            adjustments = {
+                key: float(v)
+                for key, v in allocations.items()
+                if key.startswith(self.selected_period)
+            }
+            manual_energy = {
+                "quality": "estimated" if extra else "unchanged",
+                "added_kwh": float(extra),
+                "measured_kwh": energy,
+                "corrected_kwh": energy + float(extra) if energy is not None else None,
+                "days": {
+                    key: {
+                        "added_kwh": v,
+                        "measured_kwh": measured_days.get(key),
+                        "corrected_kwh": measured_days[key] + v
+                        if key in measured_days
+                        else None,
+                    }
+                    for key, v in adjustments.items()
+                },
+            }
+            if extra:
+                closed = {
+                    key: v + adjustments.get(key, 0)
+                    for key, v in measured_days.items()
+                    if key < now.date().isoformat()
+                }
+                count = (
+                    datetime.fromtimestamp(completed_day_end_ts, tz).date()
+                    - start.astimezone(tz).date()
+                ).days
+                if (
+                    count
+                    and len(closed) == count
+                    and not any(
+                        k.startswith(self.selected_period)
+                        and v.get("archive_status") == "partial"
+                        for k, v in archived.items()
+                    )
+                ):
+                    average_day = sum(closed.values()) / count
+                    highest_day_date = max(closed, key=closed.get)
+                    lowest_day_date = min(closed, key=closed.get)
+                    highest_day, lowest_day = (
+                        closed[highest_day_date],
+                        closed[lowest_day_date],
+                    )
+                else:
+                    average_day = (
+                        (energy + float(extra)) / count
+                        if count
+                        and self.selected_period in archived
+                        and energy is not None
+                        else None
+                    )
+                    highest_day = lowest_day = highest_day_date = lowest_day_date = None
+            for item in monthly_history:
+                delta = sum(
+                    v for key, v in allocations.items() if key.startswith(item["month"])
+                )
+                if delta and item.get("energy_kwh") is not None:
+                    item.update(
+                        corrected_kwh=item["energy_kwh"] + float(delta),
+                        manual_kwh=float(delta),
+                    )
+
         forecast_month_kwh: float | None = None
         if is_current_month and average_day is not None:
             if now.month == 12:
@@ -1299,6 +1386,7 @@ class EnergyInsightsCoordinator(DataUpdateCoordinator[EnergyInsightsData]):
                 else 0
             ),
             monthly_history=monthly_history,
+            manual_energy=manual_energy,
             calculated_cost=cost,
             live_month=live_month,
             live_issues=live_issues,

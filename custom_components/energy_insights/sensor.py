@@ -34,6 +34,7 @@ from .const import (
 from .contracts import ContractHistory, PriceModel, active_on
 from .coordinator import EnergyInsightsCoordinator
 from .live_prices import Reading, current_price
+from .manual_services import public
 
 _CURRENT = "current_gross_price"
 _SENSORS = (
@@ -109,11 +110,11 @@ async def async_setup_entry(
             EnergyInsightsCostSensor(entry.runtime_data, description, history)
             for description in _SENSORS
         )
-    async_add_entities(entities)
     entry.runtime_data.calibration = Calibration(
         hass, entry, async_add_entities, _device(entry.runtime_data)
     )
     await entry.runtime_data.calibration.load()
+    async_add_entities(entities)
 
 
 class EnergyInsightsStatisticsSensor(
@@ -122,7 +123,9 @@ class EnergyInsightsStatisticsSensor(
     """Expose calculated statistics for the selected period."""
 
     # Keep persistent history and archive diagnostics out of Recorder.
-    _unrecorded_attributes = frozenset({"cost_history", "archive", "price_recovery"})
+    _unrecorded_attributes = frozenset(
+        {"cost_history", "archive", "price_recovery", "meter", "manual_energy"}
+    )
     _attr_has_entity_name = True
     _attr_translation_key = "statistics"
     _attr_icon = "mdi:chart-box-outline"
@@ -158,8 +161,39 @@ class EnergyInsightsStatisticsSensor(
                 "recorder_status": "waiting",
             }
 
+        calibration = getattr(self.coordinator, "calibration", None)
+        meter = {}
+        if calibration:
+            raw = calibration.raw()
+            history = [
+                {"index": i, **event}
+                for i, event in enumerate(calibration.history, 1)
+                if event["source"] == calibration.source
+            ]
+            offset = (
+                float(history[-1]["offset_kwh"])
+                if calibration.sensor and history
+                else 0
+            )
+            meter = {
+                "source": calibration.source,
+                "raw_kwh": float(raw) if raw is not None else None,
+                "offset_kwh": offset,
+                "calibrated_kwh": float(calibration.sensor.native_value)
+                if raw is not None and calibration.sensor
+                else None,
+                "calibrations": history,
+                "corrections": [
+                    public(e)
+                    for e in self.coordinator.manual.events or []
+                    if e["source"] == calibration.source
+                ],
+                "physical_sync": "blocked",
+            }
         return {
             "backend_version": VERSION,
+            "meter": meter,
+            "manual_energy": data.manual_energy,
             "archive": self.coordinator.archive.diagnostics,
             **(
                 {"calculated_cost": data.calculated_cost}

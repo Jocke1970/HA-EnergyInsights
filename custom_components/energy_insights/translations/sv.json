@@ -418,6 +418,51 @@
     "reset_calibration": {
       "name": "Återställ kalibrering",
       "description": "Nollställ offset och behåll historiken."
+    },
+    "preview_energy_correction": {
+      "name": "Förhandsgranska energikorrigering",
+      "description": "Ange start, slut, orsak och en mängdmetod. För återkallelse behövs bara ID och återkalla.",
+      "fields": {
+        "start": {
+          "name": "Start, lokal ISO-tid"
+        },
+        "end": {
+          "name": "Slut, lokal ISO-tid"
+        },
+        "energy_kwh": {
+          "name": "Saknad energi (kWh)"
+        },
+        "average_w": {
+          "name": "Genomsnittseffekt (W)"
+        },
+        "offset_pair": {
+          "name": "Nummer på den senare av två följande kalibreringar"
+        },
+        "confirm_offset": {
+          "name": "Jag har kontrollerat att differensen är missad energi"
+        },
+        "reason": {
+          "name": "Orsak"
+        },
+        "comment": {
+          "name": "Privat kommentar"
+        },
+        "correction_id": {
+          "name": "Befintligt ID för ändring eller återkallelse"
+        },
+        "revoke": {
+          "name": "Återkalla posten"
+        }
+      }
+    },
+    "confirm_energy_correction": {
+      "name": "Bekräfta energikorrigering",
+      "description": "Spara den granskade versionen inom tio minuter.",
+      "fields": {
+        "token": {
+          "name": "Kod från förhandsgranskningen"
+        }
+      }
     }
   },
   "exceptions": {
@@ -429,6 +474,9 @@
     },
     "calibration_failed": {
       "message": "Kalibreringen misslyckades. Kontrollera mätarvärden, enhet och lagring."
+    },
+    "correction_failed": {
+      "message": "Korrigeringen stoppades ({reason}). Kontrollera tider, mängd, överlapp och bekräftelsekod."
     }
   }
 }

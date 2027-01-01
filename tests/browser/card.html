@@ -51,7 +51,7 @@ const attrs = {
   peak_power_time:"2026-12-09 07:30",
 };
 let update=0;
-function render({width, dark, status, sections, count=4, language="sv", mixed=false, long=false, advanced=false, recovery=false, partialArchive=false, refresh=false}) {
+function render({width, dark, status, sections, count=4, language="sv", mixed=false, long=false, advanced=false, recovery=false, meter=false, partialArchive=false, refresh=false}) {
   document.body.className = dark ? "dark" : "";
   card.style.width = width + "px";
   const incomplete = status === "incomplete";
@@ -109,12 +109,20 @@ function render({width, dark, status, sections, count=4, language="sv", mixed=fa
       energy_recovery:incomplete ? null : {count:1,recovered_kwh:"0.013",periods:[{start,end,method:"recorder_sum_delta"}]},
     };
   }
+  if (meter) {
+    data.meter = {source:"sensor.example_meter_long_name", raw_kwh:10245.754, calibrated_kwh:10244.254, offset_kwh:-1.5,
+      calibrations:[{index:1,offset_kwh:"-1.5",raw_kwh:"10000",reference_kwh:"9998.5",timestamp:"2026-12-03T14:00:00Z"}],
+      corrections:[{id:"a".repeat(32),active:true,revision:1,kwh:"2",reason:"offline",input:{average_w:"500"},
+        start_local:"2026-12-04T10:00:00+01:00",end_local:"2026-12-04T14:00:00+01:00"}]};
+    data.manual_energy={corrected_kwh:113.03, added_kwh:2, days:{"2026-12-04":{measured_kwh:7,corrected_kwh:9}}};
+    ce.correction_gross_sek=5;
+  }
   card.hass = {language,config:{time_zone:"Europe/Stockholm"},states:{
     "select.energy_insights_period":{state:data.period,attributes:{options:[data.period,"2026"]}},
     "sensor.energy_insights_statistik":{attributes:data,last_updated:new Date(Date.UTC(2026,11,12,15,11,++update%60)).toISOString()},
   }};
   if (!refresh) {
-    for (const section of ["costs","stats","prices","history","quality"]) {
+    for (const section of ["costs","stats","prices","history","quality","meter"]) {
       const button = root().querySelector('[data-section="'+section+'"]');
       if (button && sections.includes(section) !== (button.getAttribute("aria-expanded")==="true")) button.click();
     }

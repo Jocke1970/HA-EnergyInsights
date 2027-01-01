@@ -237,6 +237,7 @@ def calculate_day(
     saved=None,
     cached_areas=None,
     unchanged_legacy_grid=False,
+    variable_only=False,
 ):
     """Calculate one local day through an exclusive UTC cutoff. Use only explicit pricing policies."""
     start, stop = bounds(day, tz)
@@ -328,7 +329,8 @@ def calculate_day(
     if covered != end - start:
         extra["energy_gaps"] = gaps(energy, start, end)
     demand = bool(
-        grid
+        not variable_only
+        and grid
         and grid.demand_charge_applies
         and billing
         and billing.mode == BillingMode.DIRECT
@@ -692,5 +694,20 @@ def settle_costs(days, *, full_month_fixed=None, forecast_days=None):
     }
     # Billing shares already entered each component on its effective date.
     # Appliances report metered kWh, while the card reports per billed kWh.
-    rate = variable / measured if measured and variable is not None else None
+    manual = sum((D(row.get("manual_kwh", "0")) for row in days), D(0))
+    denominator = measured
+    if manual:
+        # Re-settle the same dated facts without the overlay. Include neither
+        # duplicated fixed fees nor a second allocation of demand charges.
+        baseline, _, _ = settle([row.get("manual_base", row) for row in days])
+        old_variable = total(component(row, k) for row in baseline for k in VARIABLE)
+        denominator = measured + manual if measured is not None else None
+        report.update(
+            manual_kwh=_amount(manual, "0.000001"),
+            corrected_kwh=_amount(denominator, "0.000001"),
+            correction_gross_sek=_amount((variable - old_variable) * GROSS)
+            if gross is not None and old_variable is not None
+            else None,
+        )
+    rate = variable / denominator if denominator and variable is not None else None
     return report, rate, means

@@ -1295,3 +1295,133 @@ class LiveRateTests(unittest.TestCase):
             current_price(BASE, self.now.replace(year=2027, month=1), None, None).value,
             D("2.0775"),
         )
+
+
+class ManualEnergyTests(unittest.TestCase):
+    def event(self, a=START, b=END, value="2"):
+        return dict(start=a, end=b, kwh=value, timezone=str(TZ))
+
+    def test_calendar_splits_and_dst(self):
+        from ei_backend.manual_energy import daily, instant, amount
+
+        for day, hours in [(date(2027, 3, 28), 23), (date(2027, 10, 31), 25)]:
+            a, b = engine.bounds(day, TZ)
+            self.assertEqual(b - a, hours * 3600)
+            events = [self.event(a, b, str(hours))]
+            self.assertEqual(amount(events, a, a + 3600), 1)
+            self.assertEqual(daily(events, TZ)[day.isoformat()], hours)
+            with self.assertRaises(ValueError):
+                instant(day.isoformat() + " 02:15", TZ)
+        self.assertEqual(
+            instant("2027-10-31T02:15:00+01:00", TZ)
+            - instant("2027-10-31T02:15:00+02:00", TZ),
+            3600,
+        )
+
+    def test_midnight_tax_and_retail_change(self):
+        from ei_backend.manual_energy import daily, corrected_day
+
+        jan = date(2027, 1, 1)
+        boundary = engine.bounds(jan, TZ)[0]
+        events = [self.event(boundary - 3600, boundary + 3600)]
+        self.assertEqual(daily(events, TZ), {"2026-12-31": 1, "2027-01-01": 1})
+        history = BASE.append(
+            replace(RETAIL, effective_from=jan, fixed_price_sek_kwh=D(2))
+        )
+        raw = [dayrow(history, day=d) for d in (date(2026, 12, 31), jan)]
+        rows = [corrected_day(row, events, history, TZ) for row in raw]
+        report = engine.summarize(rows)
+        self.assertEqual(report["status"], "estimated")
+        self.assertEqual(report["corrected_kwh"], 22)
+        self.assertEqual(report["measured_kwh"], 20)
+        self.assertEqual(report["correction_gross_sek"], 5.4)
+        self.assertEqual(
+            report["fixed_gross_sek"], engine.summarize(raw)["fixed_gross_sek"]
+        )
+        self.assertEqual(
+            engine.summarize(rows, full_month_fixed=D(0), forecast_days=31)[
+                "forecast_completed_days"
+            ],
+            2,
+        )
+
+    def test_negative_spot_missing_price_and_no_peak(self):
+        from ei_backend.manual_energy import corrected_day
+
+        history = replace(BASE, retail=(SPOT,))
+        row = profile(history, prices=(-2, -2))
+        e = self.event(START + 10, START + 600)
+        self.assertEqual(
+            engine.summarize([corrected_day(row, [e], history, TZ)])["status"],
+            "incomplete",
+        )
+        e["prices"] = {SPOT.price_entity: [[START, START + 900, "-2"]]}
+        report = engine.summarize([corrected_day(row, [e], history, TZ)])
+        self.assertEqual(report["correction_gross_sek"], -3.35)
+        history = replace(BASE, grid=(replace(PEAK, peak_count=1),))
+        raw = profile(history, seconds=3600)
+        adjusted = corrected_day(
+            raw, [self.event(START, START + 3600, "100")], history, TZ
+        )
+        self.assertEqual(raw["grid_facts"], adjusted["grid_facts"])
+        self.assertEqual(
+            engine.summarize([raw])["demand_kw"],
+            engine.summarize([adjusted])["demand_kw"],
+        )
+
+    def test_offset_requires_explicit_confirmation(self):
+        from ei_backend.manual_energy import proposal, active
+
+        history = [
+            dict(source="m", reference_kwh="10", offset_kwh=v) for v in ("-1.1", "0.9")
+        ]
+        args = (
+            [],
+            history,
+            "m",
+            TZ,
+            datetime.fromtimestamp(END, TZ),
+            datetime.fromtimestamp(START, TZ),
+            "test",
+        )
+        data = dict(
+            start="2026-12-01 01:00",
+            end="2026-12-01 05:00",
+            reason="pulse",
+            offset_pair=2,
+        )
+        with self.assertRaises(ValueError):
+            proposal(data, *args)
+        event = proposal(dict(data, confirm_offset=True), *args)
+        self.assertEqual(D(event["kwh"]), 2)
+        self.assertEqual(active([event, event], "m"), [event])
+        with self.assertRaises(ValueError):
+            proposal(
+                dict(
+                    data,
+                    confirm_offset=True,
+                    start="2026-12-01 08:00",
+                    end="2026-12-01 09:00",
+                ),
+                [event],
+                *args[1:],
+            )
+        history[-1]["reference_kwh"] = None
+        with self.assertRaises(ValueError):
+            proposal(dict(data, confirm_offset=True), *args)
+
+    def test_partial_hour_transfer_window_and_tenant_share(self):
+        from ei_backend.manual_energy import corrected_day
+
+        grid = replace(
+            GRID, window_transfer_sek_kwh=D("1.25"), window_start=1, window_end=2
+        )
+        billing = replace(TENANT, measured_energy_share_percent=D(50))
+        history = replace(BASE, grid=(grid,), billing=(billing,))
+        row = profile(history, values=[0] * 3, seconds=3600)
+        event = self.event(START + 1800, START + 5400, "2")
+        report = engine.summarize([corrected_day(row, [event], history, TZ)])
+        self.assertEqual(report["components_net_sek"]["transfer"], 0.6)
+        self.assertEqual(report["billed_kwh"], 1)
+        self.assertEqual(report["corrected_kwh"], 2)
+        self.assertEqual(report["measured_kwh"], 0)

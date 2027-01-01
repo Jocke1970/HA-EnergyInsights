@@ -1,6 +1,13 @@
-# Development handoff — 2027.1.0b3
+# Development handoff — 2027.1.0b4
 
-[2027.1.0b2](https://github.com/Jocke1970/HA-EnergyInsights/releases/tag/v2027.1.0b2) was published at `f24c433`. Main remains stable. Keep the automation and script off. Retain the independent tracker, utility meters, original CSV, active CSV and backups.
+Development only on dev. [b3](https://github.com/Jocke1970/HA-EnergyInsights/releases/tag/v2027.1.0b3) at e100c5a remains the published prerelease. The maintainer reports working JSON serialization, retained calibration history and December partial archive, and disabled legacy writers. The optical pickup detached on January 1. No live adjustment was entered. Keep the existing display offset and check for delayed pulses before counting any loss.
+
+## b4 manual energy recovery
+
+- See [the operating procedure](METER_SYNC.md). Preview and confirmation use separate administrator actions. No Zigbee writes, physical reset or automatic offset-to-energy conversion exist. The manual ledger is independent of the calibration, CE and archive stores.
+- Local tests cover 97 standalone tests, 115 HA tests and 20 card tests plus 252 layout cases. The private offset difference and average power were checked separately outside Git. Tests use synthetic readings, temporary stores and simulated devices.
+- After separate HACS approval, verify both languages, narrow screens, the preview result, cancellation, one confirmed event after restart, REST and WebSocket responses, corrected daily and monthly values, CE price basis, monthly sensors and forecast. Compare the raw source, offset and history, utility readings, legacy amounts, December supplement and CSV bytes before and after. Check Pi latency and query counts. Keep previous verification items open, including the first complete January close, backup checks and independent billing review.
+- Inspect actual ZHA status attributes and age before proposing any external maintenance integration. The live device manual could not be independently retrieved. Future physical synchronization requires external continuity controls and separate approval.
 
 ## 2027.1.0b3 calibrated meter API fix
 

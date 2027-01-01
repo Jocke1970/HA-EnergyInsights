@@ -60,6 +60,8 @@ class LiveMonth:
             full_month_fixed=month_fees(history, first),
             forecast_days=monthrange(first.year, first.month)[1],
         )
+        if "manual_kwh" in report and report["issues"]:
+            rate = None
         expected, covered = {}, {}
         models = set()
         recovered = Decimal(0)
@@ -114,6 +116,11 @@ class LiveMonth:
             "price_coverage_percent": self.price_coverage,
             "cost_status": data["status"],
             **{
+                key: data[key]
+                for key in ("manual_kwh", "corrected_kwh", "correction_gross_sek")
+                if key in data
+            },
+            **{
                 name: data[name]
                 for name in (
                     "energy_coverage_percent",
@@ -158,8 +165,12 @@ class LiveMonth:
                 reason for reason in data["estimates"] if reason != "demand_pending"
             ]
             status = "estimated" if attrs["estimates"] else "calculated"
-            attrs["price_basis"] = "variable_per_measured_kwh"
-            if value is None and data["measured_kwh"] == 0:
+            attrs["price_basis"] = (
+                "variable_per_corrected_kwh"
+                if "manual_kwh" in data
+                else "variable_per_measured_kwh"
+            )
+            if value is None and data.get("corrected_kwh", data["measured_kwh"]) == 0:
                 attrs["issues"] = [*data["issues"], "no_measured_usage"]
         attrs["status"] = status if value is not None else "incomplete"
         attrs["vat_included"] = key != "monthly_net_price"

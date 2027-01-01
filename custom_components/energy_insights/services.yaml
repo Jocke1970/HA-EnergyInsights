@@ -37,3 +37,43 @@ calibrate_meter:
           mode: box
           unit_of_measurement: kWh
 reset_calibration: {}
+
+preview_energy_correction:
+  fields:
+    start:
+      selector:
+        text:
+    end:
+      selector:
+        text:
+    energy_kwh:
+      selector:
+        text:
+    average_w:
+      selector:
+        text:
+    offset_pair:
+      selector:
+        text:
+    confirm_offset:
+      selector:
+        boolean:
+    reason:
+      selector:
+        text:
+    comment:
+      selector:
+        text:
+    correction_id:
+      selector:
+        text:
+    revoke:
+      selector:
+        boolean:
+
+confirm_energy_correction:
+  fields:
+    token:
+      required: true
+      selector:
+        text:

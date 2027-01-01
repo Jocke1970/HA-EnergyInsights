@@ -31,6 +31,7 @@ from .cost_intervals import (
 from .dashboard import archived_months, month_summary
 from .energy_recovery import recover_energy
 from .live_prices import LiveMonth
+from .manual_energy import corrected_day
 from .price_recovery import PriceRecovery
 from .tariffs import RAW_ORIGINS, area_sources, compatible_price
 
@@ -254,6 +255,7 @@ class CostHistory:
             atomic_writes=True,
             serialize_in_event_loop=False,
         )
+        self.corrections = ()
         self.price_cache = (None, {})
         self.recovery = PriceRecovery(hass)
         self.diagnostics = None
@@ -271,7 +273,13 @@ class CostHistory:
         """Return monthly presentation data without reading Recorder or writing storage."""
         month = now.strftime("%Y-%m")
         revisions = self.entry.data.get(CONF_COST_REVISIONS, {})
-        key = (month, history_start, str(now.tzinfo), tuple(sorted(revisions.items())))
+        key = (
+            month,
+            history_start,
+            str(now.tzinfo),
+            tuple(sorted(revisions.items())),
+            tuple((e["id"], e["revision"]) for e in self.corrections),
+        )
         if self.records is not None and (
             self._archive_key != key or self._archive_records is not self.records
         ):
@@ -282,6 +290,8 @@ class CostHistory:
                 now.tzinfo,
                 month,
                 history_start,
+                self.corrections,
+                self.entry.data.get(CONF_CONTRACT_HISTORY),
             )
             self._archive_key = key
             self._archive_records = self.records
@@ -529,6 +539,10 @@ class CostHistory:
             for day in dates
             if day >= first
         ]
+        if self.corrections:
+            selected = [
+                corrected_day(row, self.corrections, history, tz) for row in selected
+            ]
         month = first.replace(day=1) == last.replace(day=1)
         is_current = month and first == today.replace(day=1)
         # The current year already contains all MTD evidence. Settle just
