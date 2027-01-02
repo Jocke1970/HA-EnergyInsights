@@ -1,0 +1,40 @@
+# Single automation for the HA YAML editor. Replace both values before enabling.
+alias: Energy Insights daily electric meter health
+mode: single
+triggers:
+  - trigger: time
+    at: "12:15:00"
+actions:
+  - variables:
+      source: sensor.example_meter
+      meter_ieee: "00:00:00:00:00:00:00:00"
+  - action: zha_toolkit.attr_read
+    data:
+      ieee: "{{ meter_ieee }}"
+      endpoint: 2
+      cluster: 1794
+      attribute: 512
+      use_cache: false
+      tries: 1
+    response_variable: reply
+  - variables:
+      observed: "{{ now().isoformat() }}"
+  - condition: template
+    value_template: >-
+      {{ reply is mapping and reply.get('success') is sameas true
+         and not reply.get('errors') and reply.get('ieee', '') | lower == meter_ieee | lower
+         and reply.get('result_read') is sequence and reply.result_read | length == 2
+         and reply.result_read[0] is mapping and reply.result_read[0] | length == 1
+         and reply.result_read[1] | length == 0 }}
+  - variables:
+      reading: >-
+        {% set byte = reply.result_read[0].get(512, reply.result_read[0].get('512')) %}
+        {{ byte | int if byte is integer else -1 }}
+  - condition: template
+    value_template: "{{ reading is integer and 0 <= reading <= 255 }}"
+  - action: energy_insights.report_meter_status
+    data:
+      source: "{{ source }}"
+      observed_at: "{{ observed }}"
+      status: "{{ reading }}"
+      uncached: true

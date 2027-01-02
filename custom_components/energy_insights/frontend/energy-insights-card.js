@@ -1,4 +1,4 @@
-const ENERGY_INSIGHTS_CARD_VERSION = "2027.1.0b5";
+const ENERGY_INSIGHTS_CARD_VERSION = "2027.1.0b6";
 
 // A dashboard may still use the old IDs after a registry migration, or vice versa.
 const ENERGY_INSIGHTS_ALIASES = {
@@ -670,6 +670,14 @@ class EnergyInsightsCard extends EnergyInsightsElement {
     if (this._expanded.meter) {
       const changes = meter.corrections || [];
       const diagnostic = meter.diagnostics || {};
+      const shadow = meter.continuous || {};
+      const tracking = shadow.status === "tracking";
+      const shadowLabel = tracking ? t("Skuggdrift", "Shadow mode") :
+        shadow.status === "jump" ? t("Oklart hopp", "Unclear jump") : t("Pausad", "Paused");
+      const battery = diagnostic.low_battery == null ? t("Okänd", "Unknown") :
+        diagnostic.low_battery ? t("Låg", "Low") : t("Ingen varning", "No warning");
+      const tone = diagnostic.state === "ok" ? "healthy" :
+        ["meter", "battery", "both"].includes(diagnostic.state) ? "alarm" : "neutral";
       const warnings = {
         ok: "OK",
         battery: t("Lågt batteri", "Low battery"),
@@ -687,27 +695,34 @@ class EnergyInsightsCard extends EnergyInsightsElement {
         this._row(t("Aktiv offset", "Active offset"), kwh(meter.offset_kwh)) +
         this._row(t("Senaste kalibrering", "Last calibration"), this._formatDateTime(latest?.timestamp)) +
         this._row(t("Fysisk synkronisering", "Physical sync"), t("Spärrad", "Blocked")) +
-        this._row(t("Spärrorsak", "Reason"), t("Externa energidifferenser ej säkrade", "External energy deltas unprotected")) +
-        this._row(t("Mätarstatus", "Meter status"), warnings[diagnostic.state] || t("Okänd", "Unknown")) +
+        this._row(t("Spärrorsak", "Reason"), t("Externa källor påverkas", "Affects external sources")) +
+        this._row(t("Mätarstatus", "Meter status"), warnings[diagnostic.state] || t("Okänd", "Unknown"), "health " + tone) +
+        this._row(t("Batteri", "Battery"), battery) +
         this._row(t("Senast verifierad", "Last verified"), this._formatDateTime(diagnostic.observed_at)) +
+        '<div class="quality-list shadow-meter">' +
+        this._row(t("Kontinuerlig energi", "Continuous energy"), kwh(shadow.kwh)) +
+        this._row(shadowLabel, t("Avvikelse", "Deviation") + " " + kwh(shadow.deviation)) +
+        this._row(t("Rå / kontinuerlig Δ", "Raw / continuous Δ"), kwh(shadow.raw_delta) + " / " + kwh(shadow.continuous_delta)) +
+        this._row(t("Inkrement / hopp", "Steps / jumps"), (shadow.increments ?? "–") + " / " + (shadow.jumps ?? "–")) +
+        this._row(t("Bryttid", "Cutoff"), this._formatDateTime(shadow.cutoff)) + '</div>' +
         this._row(t("Uppmätt i perioden", "Measured in period"), kwh(attrs.energy_kwh), "subtotal") +
         this._row(t("Tillägg", "Added energy"), kwh(adjustments?.added_kwh ?? 0)) +
         this._row(t("Korrigerat", "Corrected"), kwh(adjustments?.corrected_kwh ?? attrs.energy_kwh)) +
         this._row(t("Uppskattat tillägg · CE", "Estimated adjustment · CE"),
           fixed(attrs.calculated_cost?.correction_gross_sek, "kr")) +
         this._qualityList(t("Mätkälla", "Meter source"), [["ID", meter.source]]) +
-        this._qualityList(t("Kalibreringshistorik", "Calibration history"), history.slice().reverse().map(c =>
+        '<div class="offsets">' + this._qualityList(t("Kalibreringshistorik", "Calibration history"), history.slice().reverse().map(c =>
           ["#" + c.index + " · " + this._formatDateTime(c.timestamp),
            (c.reference_kwh == null ? t("Återställd", "Reset") : kwh(c.raw_kwh) + " → " + kwh(c.reference_kwh)) +
-           " · offset " + kwh(c.offset_kwh)])) +
+           " · offset " + kwh(c.offset_kwh)])) + "</div>" +
         this._qualityList(t("Energi · jämn fördelning, uppskattad", "Energy · uniform split, estimated"),
-          changes.slice().reverse().map(e => [
-            e.id + " · v" + e.revision,
+          changes.slice().reverse().map((e, i) => [
+            "#" + (changes.length - i) + " · v" + e.revision,
             (changes.some(next => next.id === e.id && next.revision > e.revision) ? t("Ersatt", "Superseded")
               : e.active ? t("Aktiv", "Active") : t("Återkallad", "Revoked")) +
             " · " + kwh(e.kwh) + " · " + origins[Object.keys(e.input)[0]] +
             " · " + this._formatDateTime(e.start_local) + " – " + this._formatDateTime(e.end_local) +
-            " · " + e.reason])) +
+            " · " + e.reason, e.id])) +
         this._qualityList(t("Dygn · uppmätt → korrigerat", "Day · measured → corrected"),
           Object.entries(adjustments?.days || {}).map(([day, item]) =>
             [day, kwh(item.measured_kwh) + " → " + kwh(item.corrected_kwh)]));
@@ -1072,6 +1087,11 @@ ha-card{display:block}
 .quality-list{margin-top:8px;padding:10px 12px;border-radius:12px;background:color-mix(in srgb,var(--primary-text-color) 4%,transparent);font-size:12px}
 .quality-list ul{margin:4px 0 0;padding:0;list-style:none}
 .quality-list li{display:grid;grid-template-columns:30% 1fr;gap:8px;padding:4px 0;overflow-wrap:anywhere;line-height:1.4}
+.offsets li span:last-child{text-align:right;font-variant-numeric:tabular-nums}
+.health strong{border-radius:12px;padding:2px 8px;background:color-mix(in srgb,currentColor 10%,transparent)}
+.health.healthy strong{color:var(--success-color,#268360)}
+.health.alarm strong{color:var(--error-color,#c04742)}
+.shadow-meter{margin:6px 0}
 .quality-list li+li{border-top:1px solid var(--divider-color)}
 .quality-list li span:first-child{color:var(--secondary-text-color)}
 .accordion-summary{text-align:right;white-space:normal;line-height:1.3}

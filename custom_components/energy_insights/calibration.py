@@ -77,6 +77,7 @@ class Calibration:
         )
         self.status = None
         self.on_report = None
+        self.health_listeners = set()
         self._reading = None
 
     async def load(self):
@@ -116,6 +117,8 @@ class Calibration:
             self.status = report
             if self.on_report:
                 self.on_report()
+            for listener in tuple(self.health_listeners):
+                listener()
 
     def diagnostics(self):
         if not self.status:

@@ -1,4 +1,4 @@
-const ENERGY_INSIGHTS_LOADER_VERSION = "2027.1.0b5";
+const ENERGY_INSIGHTS_LOADER_VERSION = "2027.1.0b6";
 const cardUrl = new URL("./energy-insights-card.js?v=" + ENERGY_INSIGHTS_LOADER_VERSION, import.meta.url);
 console.info("Energy Insights Loader " + ENERGY_INSIGHTS_LOADER_VERSION);
 import(cardUrl.href)

@@ -53,6 +53,9 @@ async def async_setup_entry(
     entry.runtime_data = coordinator
 
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+    await hass.config_entries.async_forward_entry_setups(
+        entry, [Platform.BINARY_SENSOR]
+    )
     return True
 
 
@@ -60,4 +63,9 @@ async def async_unload_entry(
     hass: HomeAssistant, entry: EnergyInsightsConfigEntry
 ) -> bool:
     """Unload an Energy Insights config entry."""
-    return await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
+    unloaded = await hass.config_entries.async_unload_platforms(
+        entry, [*PLATFORMS, Platform.BINARY_SENSOR]
+    )
+    if unloaded:
+        await entry.runtime_data.shadow.stop()
+    return unloaded

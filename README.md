@@ -2,9 +2,15 @@
 
 Home Assistant integration for advanced electricity usage, cost and historical energy insights.
 
-> **Development version** `2027.1.0b5` (unreleased)<br>
-> **HACS beta** `2027.1.0b4`<br>
+> **Development version** `2027.1.0b6` (unreleased)<br>
+> **HACS beta** `2027.1.0b5`<br>
 > **Latest stable:** **2026.10.0 / v2026.10.0**
+
+## Continuous energy and meter health
+
+The parallel `sensor.energy_insights_continuous_energy` starts with the first valid reading. Compare changes since that point in **Meter & calibration**. Keep the existing energy source everywhere. The shadow has no long-term statistics class or billing role. Physical sync stays blocked.
+
+Enable the optional diagnostics `binary_sensor.energy_insights_low_battery` and `binary_sensor.energy_insights_check_meter` in the entity registry if needed. Both are unavailable without fresh evidence. Prefer verified electric Metering reports. An optional [daily Toolkit automation](examples/meter_health.yaml) and [read-only inventory](examples/inspect_meter.js) are provided separately. Review the [setup, limitations and migration plan](docs/METER_SYNC.md#b6) first.
 
 ## Meter and calibration
 

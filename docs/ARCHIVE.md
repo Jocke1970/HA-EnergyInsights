@@ -184,3 +184,7 @@ Vid ett faktiskt tekniskt räknarhopp måste bokslutet stoppas för separat avst
 Driftkontrollen efter omstart av b4 visade bevarat partiellt decemberbokslut, inga väntande månader eller arkivfel samt fortsatt avstängd legacy-automation. Nästa ordinarie kontroll är 1 februari 2027 tidigast 01.00 lokal tid. Kontrollera januari mot utility-värden och legacy samt att december, säkerhetskopior och tidigare CSV-rader är oförändrade. Lägg inte till den manuella återställningen i råa differenser.
 
 En journalpost i arkivets Store stoppar bokslut från transaktionsmånaden med `meter_sync_unreconciled`, även efter omstart och även om själva räknaren verifierats. Externa konsumenter måste först avstämmas. B5 skapar inga sådana poster i drift och har ingen upplåsning. Testerna använder isolerade Store-filer. Oanmälda externa hopp kan inte automatiskt upptäckas. Följ [spärrproceduren](METER_SYNC.md). CSV har fortsatt 19 kolumner.
+
+## 11. Skuggdrift i b6
+
+Driftkontrollen av b5 visade fortsatt partiellt decemberbokslut, inga väntande månader eller arkivfel och avstängd legacy-automation. Skuggserien har egen Store och ingår inte i bokslutet. Dess hoppindikator är diagnostik. Den skapar ingen fysisk transaktion. Vid misstänkt verkligt räknarhopp ska arkivet pausas enligt [spärrproceduren](METER_SYNC.md) före bokslut. Kontrollera januari tidigast 1 februari 2027 kl. 01.00 lokal tid. Bevara kompletteringsarkivet och samtliga 19 CSV-kolumner.

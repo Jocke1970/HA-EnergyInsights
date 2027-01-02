@@ -1034,3 +1034,77 @@ class ArchiveTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(new.status, cal.status)
         with patch.object(dt_util, "utcnow", return_value=now + timedelta(days=1)):
             self.assertEqual(new.diagnostics()["state"], "stale")
+
+    async def test_daily_toolkit_response_script(self):
+        from pathlib import Path
+        import yaml
+        from homeassistant.components.automation.config import PLATFORM_SCHEMA
+        from homeassistant.core import SupportsResponse, Context
+        from homeassistant.helpers.script import Script
+        from custom_components.energy_insights.calibration import (
+            Calibration,
+            register_calibration,
+        )
+
+        self.hass.config_entries = SimpleNamespace(async_entries=lambda _: [self.entry])
+        register_calibration(self.hass)
+        cal = Calibration(self.hass, self.entry, Mock(), None)
+        self.entry.runtime_data = SimpleNamespace(calibration=cal)
+        config = yaml.safe_load(Path("examples/meter_health.yaml").read_text())
+        config["actions"][0]["variables"]["source"] = cal.source
+        from homeassistant.components.homeassistant.triggers.time import TRIGGER_SCHEMA
+
+        validated = PLATFORM_SCHEMA(config)
+        TRIGGER_SCHEMA(validated["triggers"][0])
+        actions = validated["actions"]
+        calls = []
+
+        async def toolkit(call):
+            calls.append(call.data)
+            return dict(
+                ieee=call.data["ieee"],
+                errors=[],
+                success=success,
+                result_read=result,
+            )
+
+        self.hass.services.async_register(
+            "zha_toolkit", "attr_read", toolkit, supports_response=SupportsResponse.ONLY
+        )
+        for success, result, expected in (
+            (True, ({512: 3}, ()), "both"),
+            (False, ({512: 0}, ()), "both"),
+            (True, ({512: 0}, {512: 1}), "both"),
+            (True, ({513: 0}, ()), "both"),
+            (True, ({"512": 0}, {}), "ok"),
+        ):
+            before = len(calls)
+            script = Script(self.hass, actions, "meter health", "automation")
+            await script.async_run(context=Context())
+            self.assertEqual(len(calls), before + 1)
+            self.assertEqual(calls[-1]["tries"], 1)
+            self.assertIs(calls[-1]["use_cache"], False)
+            self.assertEqual(cal.diagnostics()["state"], expected)
+
+    async def test_binary_meter_health(self):
+        from homeassistant.util import dt as dt_util
+        from custom_components.energy_insights.calibration import Calibration
+        from custom_components.energy_insights.binary_sensor import async_setup_entry
+
+        cal = Calibration(self.hass, self.entry, Mock(), None)
+        self.entry.runtime_data = SimpleNamespace(calibration=cal)
+        entities = []
+        await async_setup_entry(self.hass, self.entry, entities.extend)
+        self.assertEqual([e.device_class for e in entities], ["battery", "problem"])
+        self.assertFalse(any(e.available for e in entities))
+        now = dt_util.utcnow()
+        for bits in range(4):
+            await cal.report(
+                cal.source, bits, (now - timedelta(seconds=4 - bits)).isoformat(), True
+            )
+            self.assertEqual(
+                [e.is_on for e in entities], [bool(bits & 2), bool(bits & 1)]
+            )
+        with patch.object(dt_util, "utcnow", return_value=now + timedelta(days=1)):
+            self.assertFalse(any(e.available for e in entities))
+            self.assertEqual([e.is_on for e in entities], [None, None])

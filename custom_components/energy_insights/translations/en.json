@@ -290,6 +290,17 @@
       },
       "calibrated_meter": {
         "name": "Calibrated meter"
+      },
+      "continuous_energy": {
+        "name": "Continuous energy"
+      }
+    },
+    "binary_sensor": {
+      "low_battery": {
+        "name": "Low meter battery"
+      },
+      "check_meter": {
+        "name": "Check meter"
       }
     }
   },

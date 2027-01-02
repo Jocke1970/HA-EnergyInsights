@@ -1,4 +1,4 @@
-# Electricity costs in 2027.1.0b5
+# Electricity costs in 2027.1.0b6
 
 ## Enabling the calculation
 
@@ -328,3 +328,7 @@ The raw CE daily ledger and revision pointers remain unchanged. After the ordina
 The maintainer verified b4 on Raspberry Pi after restart with one active recovery, full energy and cost coverage and the expected corrected gross cost. Compare measured and corrected quantities at the same CE cutoff. The dashboard can include newer pulses. Never enter the recovery again to remove that timing difference. No private readings are stored in these examples.
 
 Display calibration, Metering status and the offline continuity model never enter CE. Source identity, historical agreements, revisions, prices, demand peaks and the legacy cost path are unchanged. Before any future migration, validate a continuous counter against independent pulse increments and replay CE off-device on both sides of the boundary. Apply the existing manual ledger only once after normalizing measured intervals.
+
+## Shadow comparison in b6
+
+B5 runtime reported full energy and cost coverage and no CE errors. B6 compares raw and continuous changes at one common cutoff. It does not feed the shadow, display offset or warning bits into pricing. Leave existing meter IDs, agreements, historical revisions, tariff boundaries and the single manual correction intact. Compare measured quantities before applying manual estimates. Follow the [migration gates](METER_SYNC.md#b6) before considering any future CE source change.

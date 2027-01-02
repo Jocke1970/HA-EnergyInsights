@@ -377,3 +377,19 @@ test("meter warnings and fixed precision in both languages", () => {
     }
   }
 });
+
+test("shadow comparison and battery warnings preserve correction id in tooltip", () => {
+  for (const language of ["sv","en"]) {
+    const id = "b".repeat(32);
+    const card = dashboard({meter:{source:"sensor.meter",diagnostics:{state:"both",low_battery:true},
+      continuous:{status:"tracking",kwh:11.5,deviation:0,increments:3,jumps:0},
+      corrections:[{id,revision:1,active:true,input:{average_w:4},kwh:1,reason:"test"}]}}, "2026-12", language);
+    click(card,"meter");
+    const result = html(card);
+    assert.ok(result.includes('title="' + id + '"'));
+    assert.ok(!result.replace(/<[^>]+>/g,"").includes(id));
+    assert.match(result,/11[.,]50 kWh/);
+    assert.match(result,/health alarm/);
+    assert.match(result, language==="sv"?/Batteri.*Skuggdrift/:/Battery.*Shadow mode/);
+  }
+});

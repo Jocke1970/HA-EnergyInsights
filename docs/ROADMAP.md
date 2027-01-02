@@ -158,7 +158,13 @@ Released through HACS at `46bc236`. See [b9 runtime verification](HANDOFF.md#b9-
 ### 2027.1.0b5 — Meter Synchronization & Diagnostics
 
 - [x] Share live readings, handle unavailable and restored states, show the sync blocker, optional electric Metering warnings and expiry. Exercise signed jumps and interrupted transactions offline.
-- [ ] Verify on the Pi after HACS approval, including REST, WebSocket, startup, actual status evidence, CE revisions and the January close. Confirm manufacturer documentation and Energy Dashboard sources separately.
+- [x] Pi verified live raw and calibrated statistics, history, single recovery, full coverage, healthy CE, partial December, idle archive, disabled legacy, panel and uncached healthy status. See HANDOFF.
+- [ ] Verify persisted observation after restart, live REST and WebSocket, Pi load, CE revisions and January close. Confirm manufacturer documentation and Energy Dashboard sources separately.
+
+### 2027.1.0b6 — Continuous Energy & Meter Health
+
+- [x] Introduce an isolated forward-only comparison, optional diagnostic entities, daily automation example and read-only inventory.
+- [ ] Validate the [shadow and health procedure](METER_SYNC.md#b6) on the Pi. Reconcile reset handling, power loss, gaps, ambiguous jumps and storage durability before considering a statistics class or migration.
 - [ ] Keep direct device synchronization blocked until every downstream consumer can exclude a technical jump and an independent physical readback is verified. No changes to HA_Garaget or Device Maintenance are included.
 
 ### Stable — after verification

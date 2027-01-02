@@ -89,3 +89,46 @@ ZHA 2.5.2 DeviceStatusElectric anger 0 utan larm, 1 mätarkontroll, 2 lågt batt
 2. Förbered en separat kontinuerlig energikälla i skuggdrift. Efter ett verifierat hopp är kontinuerlig ställning lika med råställning minus summan av signerade tekniska hopp fram till den tidpunkten. Tidigare energi förblir oförändrad. Korrigeringshistoriken tillämpas separat en gång. Flytta efter separat godkännande Recorder-statistikkonsumenter, energipanel, Utility Meters, båda legacy-mallarna, periodväljaren, CE och arkiv till samma avstämda serie med dokumenterad brytpunkt. Kontrollera även att råkanalens egen långtidsstatistik inte bokför hoppet. Utan säker isolering före ändringen kvarstår spärren.
 3. `meter_sync.py` är en isolerad modell för syntetiska tester. Förhandsgranskning och administratörsbekräftelse använder samma identitet och en ny oförändrad avläsning inom två minuter. Modellen kräver högst 30 sekunder gamla observationer. Arkivets lås och verifierade Store-skrivning bevarar operations-ID och osäker fas före tänkbar extern åtgärd. Vid avbrott eller timeout får ingen automatisk upprepning ske. Kräv separat direktavläsning av målet och därefter ett oberoende bekräftat normalt pulsinkrement. Oklara pulser under övergången kräver manuell avstämning.
 4. Före drift krävs en betrodd adapter som verifierar identitet, färskhet, samtidighet, kvittens och oberoende pulser mot hårdvara. Testa strömavbrott och omstart i isolerad miljö. Kontrollera positiva och negativa hopp över dygns- och månadsskiften i varje konsument. Ingen aktiv serie växlas i b5. Ingen tjänst kan starta modellen, återställa offset via synkronisering eller häva arkivspärren. En framtida frigivning kräver separat verifierad avstämning av samtliga konsumenter.
+
+<a id="b6"></a>
+
+## B6 – kontinuerlig energi i skuggdrift
+
+Ingen konsument flyttas i b6. Ändra inte den fysiska mätaren, befintlig kalibrering eller registrerad återställning.
+
+### Läs jämförelsen
+
+Första giltiga, icke återställda råvärdet efter aktivering och tillgänglig arkivjournal är startpunkten. Ingen historik skapas bakåt. Kontinuerlig ställning är råvärde minus summan av verifierade signerade tekniska justeringar enligt b5-modellen. Ingen fysisk åtgärd finns i b6. Offset och manuell energi ingår aldrig.
+
+I statistikentitetens `meter.continuous` finns starttid, senaste gemensamma bryttid för accepterad ändring, båda differenserna från start, avvikelse (kontinuerlig minus rå), antal observerade positiva steg, spärrat hopp och `resumed` för inläst Store. Tider lagras i UTC. Vid paus avser differenserna senaste accepterade bryttid. Kontrollera även att källan är densamma. Saknat, återställt eller otillgängligt råvärde ger unavailable. En osäker journal pausar jämförelsen.
+
+En negativ kvarvarande differens eller mer än 1 kWh i ett steg spärrar serien för granskning. Detta är en konservativ observationsgräns, ingen verifierad kapacitetsgräns. Även legitim energi efter längre avbrott kan ge spärr. Mindre positiva tekniska steg kan inte säkert skiljas från förbrukning. Ingen automatisk återställning, ombasering eller korrigering görs. Vid spärr jämför tid, rådata och oberoende mätning. Spara diagnostiken och utred innan en ny brytpunkt godkänns. Redigera aldrig Store eller Recorder manuellt.
+
+Den separata HA Store-filen sparas atomiskt. Normala steg samlas under högst 60 sekunder, start, verifierad journaländring och misstänkt hopp schemaläggs efter en sekund. Vid ordnad nedstängning sparas väntande data. Vid plötsligt strömavbrott kan osparade händelser förloras och senare steg slås ihop. Skuggserien har därför ingen `total_increasing` i b6. Använd den inte i energipanelen. Inga nya återkommande Recorder-frågor görs. En aktiv sensor kan ge en ny Recorder-rad per ändrat värde. Mät databasstorlek, svarstid, CPU och lagringsaktivitet över jämförbara dygn.
+
+### Valfri automatisk hälsokontroll
+
+1. Prioritera befintlig ZHA-rapportering bara när enhet, elektrisk mätartyp, byte och tid för den faktiska statusrapporten kan styrkas. Ett cachat attribut eller ändrad råenergi räcker inte. Den manuella åtgärden i b5 fungerar fortsatt.
+2. Om sådan rapportering saknas och ZHA Toolkit redan finns, skapa en separat automation från [YAML-exemplet](../examples/meter_health.yaml) i HA:s editor. Ersätt både råsensorn och IEEE-platshållaren lokalt. Kontrollera kopplingen före aktivering. Kör först en manuell kontroll och granska spåret. Inget installeras automatiskt.
+3. Exemplet gör ett försök per dag på endpoint 2, kluster 1794 (0x0702), attribut 512 (0x0200), utan cache. Tidpunkten tas vid mottaget svar. [Toolkit-koden](https://github.com/mdeweerd/zha-toolkit/blob/1e764c55d97de92c1f61ec1bae4241111630067f/custom_components/zha_toolkit/zcl_attr.py#L412) skriver `result_read` som ett par med värden och fel. [Servicehanteraren](https://github.com/mdeweerd/zha-toolkit/blob/1e764c55d97de92c1f61ec1bae4241111630067f/custom_components/zha_toolkit/__init__.py#L935) returnerar händelsedata. Kontrollera success, IEEE, tomma fel och exakt ett heltalsbyte via 512 eller strängnyckeln "512". Timeout eller avvikande svar lämnar föregående observation orörd. Schemat och åtgärderna testades i HA 2026.12.2 med simulerade svar. Den installerade Toolkit-versionen och radion återstår att kontrollera.
+4. Aktivera önskade diagnostikentiteter under Energy Insights. Båda är avstängda från början. Vid inga data eller efter 24 timmar blir de otillgängliga. Ett dygnsskifte med sommartid eller försenad läsning kan ge tillfällig inaktualitet. Behandla aldrig unavailable som off.
+5. [Device Maintenance](https://github.com/Jocke1970/device_maintenance/blob/d9f6b25e3322f04ff1df4487b06d40fd0c61c43a/custom_components/device_maintenance/config_flow.py#L166) tillåter valfri länkad entitet. Välj en aktiverad varningssensor för koppling till Energy Insights-enheten. Det ger ingen inbyggd larmtolkning. Batterifältet kräver numerisk procent från sensor, så använd inte det fältet. Hantera on och unavailable separat via HA eller visa sensorerna på panelen. Ingen ändring behövs för själva länkningen. Kontrollera installerad version i drift.
+
+### Skrivskyddad inventering och framtida migrering
+
+Granska [inventeringsskriptet](../examples/inspect_meter.js), byt exempel-ID lokalt och kör det i webbkonsolen på den egna inloggade HA-sidan. Det läser relationer, energipreferenser, statistik-ID och attribut i öppet HA-gränssnitt. Saknade rättigheter eller kommandon innebär ej verifierat. Resultatet kan innehålla privata ID och ska stanna lokalt. Upprepa för härledda kostnads- och utility-entiteter. Kontrollera även dashboards, dynamiska mallar, YAML, konfigurationsposter, MQTT, exporter och externa system. Frånvaro av träffar bevisar inte att en konsument saknas.
+
+Följande är villkor för en separat framtida migrering. Ta verifierad säkerhetskopia och spara gemensam bryttid, basvärden, käll-ID och senaste statistiksumma per konsument. Prova först i isolerad kopia och återställ vid avvikelse.
+
+| Konsument | Övergång och kontroll |
+|---|---|
+| Recorder och långtidsstatistik | Behåll råmätarens historiska ID och summeringar. Validera först skuggseriens monotonicitet, omstart och statistikklass under ett eget ID. Innan fysisk justering måste råkanalens fortsatta statistikinsamling isoleras permanent eller skyddas före publicering i HA. Verifiera i test att varken tillstånd, korttidsstatistik eller långtidsstatistik bokför hoppet. Återanslutning under gammalt ID efter tillfällig paus kan skapa samma falska differens. Ingen databasredigering. |
+| Energipanel | Bevara gamla perioder. Testa om installationen kan visa avgränsade, icke överlappande serier med bryttid. Om historik försvinner eller skuggperioden dubbelräknas krävs separat ny statistikserie från övergångstid eller fortsatt spärr. |
+| Utility Meters | Starta parallella mätare med dokumenterad bas vid naturlig periodgräns. Kontrollera dygn, månad, år, reset och last_period innan byte. Behåll gamla mätare för historik. |
+| Legacy brutto och netto | Frys senaste råbas vid brytpunkten. Initiera ny jämförelsebas från kontinuerlig källa utan kostnadsdelta. Bevara ackumulerade belopp och kontrollera första puls mot aktuell tariff. Ingen avveckling. |
+| Periodväljare | Läs gamla intervall från gammal källa och nya från ny källa. Dela korsande perioder vid bryttiden och summera differenser utan gemensam puls två gånger. |
+| CE | Versionshantera källbytet, dela intervall vid gränsen och kontrollera energi före manuellt tillägg. Lås historiska revisioner och jämför priser, efterfrågan, avtal och återställningar. |
+| Arkiv | Slutför föregående period, spara CSV och kompletteringar. Verifiera utility och legacy oberoende. Separera visad fysisk ställning från kontinuerlig differens. Inget nytt bokslut vid oklar avstämning. |
+| Externa integrationer | Inventera ägare och prenumerationer. Byt exportens källa och bas en gång. Stoppa dubbla flöden och kontrollera mottagarens första differens och historik. |
+
+Behåll spärren `external_consumers` tills varje led, inklusive råmätarens egna statistik, har verifierats. Ett byte i EnergyInsights ensamt skyddar inte Recorder.

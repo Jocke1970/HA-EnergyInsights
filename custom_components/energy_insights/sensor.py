@@ -25,6 +25,7 @@ from homeassistant.util import dt as dt_util
 
 from . import EnergyInsightsConfigEntry
 from .calibration import Calibration
+from .continuous import ContinuousEnergy, Shadow
 from .const import (
     CONF_CONTRACT_HISTORY,
     CONF_COST_ENGINE,
@@ -116,6 +117,10 @@ async def async_setup_entry(
         hass, entry, async_add_entities, _device(entry.runtime_data)
     )
     await entry.runtime_data.calibration.load()
+    shadow = Shadow(hass, entry, entry.runtime_data.calibration)
+    entry.runtime_data.shadow = shadow
+    await shadow.start()
+    entities.append(ContinuousEnergy(shadow))
     async_add_entities(entities)
 
 
@@ -176,16 +181,16 @@ class EnergyInsightsStatisticsSensor(
         self.async_on_remove(cleanup)
 
         @callback
-        def changed(event):
+        def changed():
             nonlocal previous
             current = calibration.reading()
             if current != previous:
                 previous = current
                 self.async_write_ha_state()
 
-        self.async_on_remove(
-            async_track_state_change_event(self.hass, [calibration.source], changed)
-        )
+        listeners = self.coordinator.shadow.listeners
+        listeners.add(changed)
+        self.async_on_remove(lambda: listeners.discard(changed))
 
     @property
     @override
@@ -225,6 +230,7 @@ class EnergyInsightsStatisticsSensor(
                 "offset_kwh": float(offset),
                 "calibrated_kwh": float(calibrated) if calibrated is not None else None,
                 "diagnostics": calibration.diagnostics(),
+                "continuous": self.coordinator.shadow.diagnostics(),
                 "sync_blocker": "external_consumers",
                 "calibrations": history,
                 "corrections": [

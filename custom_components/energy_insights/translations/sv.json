@@ -290,6 +290,17 @@
       },
       "calibrated_meter": {
         "name": "Kalibrerad mätarställning"
+      },
+      "continuous_energy": {
+        "name": "Kontinuerlig energi"
+      }
+    },
+    "binary_sensor": {
+      "low_battery": {
+        "name": "Lågt mätarbatteri"
+      },
+      "check_meter": {
+        "name": "Kontrollera elmätaren"
       }
     }
   },

@@ -1,4 +1,14 @@
-# Development handoff — 2027.1.0b5
+# Development handoff — 2027.1.0b6
+
+Development only on dev. [b5](https://github.com/Jocke1970/HA-EnergyInsights/releases/tag/v2027.1.0b5) at 98c9ecb remains the HACS prerelease.
+
+The maintainer verified b5 on the Pi. Raw and calibrated statistics are populated, the offset and three calibration entries survived, one active recovery remains without visible duplication, both coverages are 100% and CE reports no errors. December remains partial with no pending months or archive errors. Physical sync is blocked by `external_consumers`, legacy automation remains off. The expanded panel passed visual review. A successful fresh uncached Toolkit read reported byte zero with both warnings false.
+
+Open b5 checks remain status persistence after another restart, live REST and WebSocket responses, Pi load and the January close. Preserve older billing, backup, archive and manufacturer checks.
+
+After separate approval install b6 via HACS only. Compare the first shadow cutoff and restart diagnostics, normal increments, CE and legacy isolation. Check unknown and expired status, enabled diagnostic entities, actual Toolkit response and Device Maintenance linking. Keep the manual recovery and offset unchanged. No source migration, automatic Toolkit installation or physical adjustment. See [b6 operating notes](METER_SYNC.md#b6).
+
+## Historical b5 notes
 
 Development only. [b4](https://github.com/Jocke1970/HA-EnergyInsights/releases/tag/v2027.1.0b4) at 0148ac5 remains the HACS prerelease. The maintainer verified b4 on Raspberry Pi including restart. Calibration offset and history persisted, one recovery remained active without visible duplication, corrected consumption and CE cost matched, both coverages reached 100%. The partial December archive survived with no pending settlements or archive errors. Legacy automation stayed off. Do not repeat the adjustment or reset calibration.
 

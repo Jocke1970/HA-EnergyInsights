@@ -81,6 +81,7 @@ class LiveSensorTests(RecoveryFixture):
         coordinator.selected_period = period
         coordinator._statistics = AsyncMock(return_value={})
         coordinator.archive.async_refresh = AsyncMock()
+        coordinator.archive.state = {}
         if self.entry.data["cost_engine"]:
             coordinator._costs = self.ledger
         self.entry.runtime_data = coordinator
@@ -91,7 +92,11 @@ class LiveSensorTests(RecoveryFixture):
         coordinator.data = await coordinator._async_update_data()
         entities = []
         await sensor.async_setup_entry(self.hass, self.entry, entities.extend)
-        return coordinator, {e.translation_key: e for e in entities}
+        by_key = {e.translation_key: e for e in entities}
+        self.continuous = by_key.pop("continuous_energy")
+        self.assertEqual(self.continuous.unique_id, "energy_insights_continuous_energy")
+        self.addAsyncCleanup(coordinator.shadow.stop)
+        return coordinator, by_key
 
     async def test_b10_economic_references_and_period_independence(self):
         coordinator, entities = await self.entities("2026-11")
@@ -292,6 +297,18 @@ class LiveSensorTests(RecoveryFixture):
                 meter = next(item for item in data if item["entity_id"] == eid)
                 self.assertEqual(meter["attributes"]["raw_kwh"], expected)
                 self.assertEqual(meter["attributes"]["history_count"], 1)
+                shadow = next(
+                    row for row in data if row["entity_id"] == self.continuous.entity_id
+                )
+                self.assertEqual(
+                    shadow["state"], "43.125" if expected else "unavailable"
+                )
+                self.assertIn(
+                    b"continuous_energy",
+                    self.hass.states.get(
+                        self.continuous.entity_id
+                    ).as_compressed_state_json,
+                )
                 stats = next(row for row in data if "meter" in row["attributes"])
                 self.assertEqual(stats["attributes"]["meter"]["raw_kwh"], expected)
                 self.assertIn(
@@ -382,7 +399,12 @@ class LiveSensorTests(RecoveryFixture):
                     )
                     await self.hass.async_block_till_done()
                     self.assertEqual(D(self.hass.states.get(eid).state), 46)
-                    await platform.async_add_entities([entities["statistics"]])
+                    await platform.async_add_entities(
+                        [entities["statistics"], self.continuous]
+                    )
+                    self.assertEqual(
+                        self.hass.states.get(self.continuous.entity_id).state, "43"
+                    )
                     await self.check_meter_api(eid)
                 coordinator.last_update_success = False
                 coordinator.async_update_listeners()
@@ -607,3 +629,109 @@ class LiveSensorTests(RecoveryFixture):
             self.assertEqual(self.ledger.statistics.await_count, reads)
         finally:
             await stats.async_internal_will_remove_from_hass()
+
+    async def test_shadow_continuity_health_and_restart(self):
+        from custom_components.energy_insights.continuous import Shadow
+
+        self.hass.states.async_set(METER, "10", {"unit_of_measurement": "kWh"})
+        coordinator, entities = await self.entities()
+        counter = self.continuous
+        self.assertEqual(counter.native_value, 10)
+        before = coordinator.data.calculated_cost.copy()
+        reads = self.ledger.statistics.await_count
+        await coordinator.calibration.apply(15)
+        self.assertEqual(counter.native_value, 10)
+        for raw, attrs, expected in [
+            ("unknown", {}, None),
+            ("11", {"restored": True}, None),
+            ("unavailable", {}, None),
+            ("10.2", {}, D("10.2")),
+        ]:
+            self.hass.states.async_set(
+                METER, raw, {"unit_of_measurement": "kWh", **attrs}
+            )
+            await self.hass.async_block_till_done()
+            self.assertEqual(counter.native_value, expected)
+        diag = entities["statistics"].extra_state_attributes["meter"]["continuous"]
+        self.assertEqual(
+            (diag["increments"], diag["raw_delta"], diag["deviation"]), (1, 0.2, 0)
+        )
+        self.assertEqual(coordinator.data.calculated_cost, before)
+        self.assertEqual(self.ledger.statistics.await_count, reads)
+        await coordinator.shadow.store.async_save(coordinator.shadow.checkpoint())
+        new = Shadow(self.hass, self.entry, coordinator.calibration)
+        await new.start()
+        self.addAsyncCleanup(new.stop)
+        self.assertTrue(new.resumed)
+        self.assertEqual(new.diagnostics()["start"], diag["start"])
+        self.hass.states.async_set(METER, "2", {"unit_of_measurement": "kWh"})
+        await self.hass.async_block_till_done()
+        self.assertFalse(counter.available)
+        self.assertEqual(new.diagnostics()["jumps"], 1)
+
+    async def test_shadow_signed_technical_adjustments(self):
+        self.hass.states.async_set(METER, "10", {"unit_of_measurement": "kWh"})
+        coordinator, _ = await self.entities()
+        journal = []
+        coordinator.archive.state["meter_journal"] = journal
+        for index, (raw, jump, expected) in enumerate(
+            [("15.1", "5", "10.1"), ("7.2", "-8", "10.2")]
+        ):
+            journal.append(dict(id=str(index), jump=jump, phase="uncertain"))
+            self.hass.states.async_set(METER, raw, {"unit_of_measurement": "kWh"})
+            await self.hass.async_block_till_done()
+            self.assertFalse(self.continuous.available)
+            journal[-1]["phase"] = "verified"
+            coordinator.shadow.sample()
+            self.assertEqual(self.continuous.native_value, D(expected))
+        self.hass.states.async_set(METER, "31", {"unit_of_measurement": "kWh"})
+        await self.hass.async_block_till_done()
+        self.assertEqual(coordinator.shadow.status, "jump")
+
+    async def test_shadow_rollover_manual_isolation_and_batched_events(self):
+        from homeassistant.util import dt as dt_util
+        from datetime import UTC, datetime
+
+        start = datetime(2026, 12, 31, 22, 59, 59, tzinfo=UTC)
+        self.hass.states.async_set(METER, "100", {"unit_of_measurement": "kWh"})
+        coordinator, entities = await self.entities()
+        counter = self.continuous
+        self.assertIsNone(counter.state_class)
+        preview = await coordinator.manual.preview(
+            coordinator,
+            dict(
+                start="2026-12-05 13:15",
+                end="2026-12-05 15:15",
+                reason="pulse",
+                energy_kwh="1.25",
+            ),
+            None,
+        )
+        await coordinator.manual.confirm(preview["token"], None)
+        with patch.object(dt_util, "utcnow", return_value=start):
+            self.hass.states.async_set(METER, "100.1", {"unit_of_measurement": "kWh"})
+            await self.hass.async_block_till_done()
+        with patch.object(dt_util, "utcnow", return_value=start + timedelta(seconds=2)):
+            for value in ("100.2", "100.3", "100.3"):
+                self.hass.states.async_set(METER, value, {"unit_of_measurement": "kWh"})
+            await self.hass.async_block_till_done()
+        diag = entities["statistics"].extra_state_attributes["meter"]["continuous"]
+        self.assertEqual(diag["increments"], 3)
+        self.assertEqual(diag["continuous_delta"], 0.3)
+        self.assertEqual(diag["raw_delta"], 0.3)
+        self.assertEqual(counter.native_value, D("100.3"))
+
+    async def test_shadow_jump_persists_without_rebasing_on_restart(self):
+        from custom_components.energy_insights.continuous import Shadow
+
+        self.hass.states.async_set(METER, "20", {"unit_of_measurement": "kWh"})
+        coordinator, _ = await self.entities()
+        self.hass.states.async_set(METER, "30", {"unit_of_measurement": "kWh"})
+        await self.hass.async_block_till_done()
+        await coordinator.shadow.stop()
+        new = Shadow(self.hass, self.entry, coordinator.calibration)
+        await new.start()
+        self.addAsyncCleanup(new.stop)
+        self.assertEqual(new.status, "jump")
+        self.assertEqual(new.diagnostics()["raw_delta"], 0)
+        self.assertIsNone(new.diagnostics()["kwh"])
