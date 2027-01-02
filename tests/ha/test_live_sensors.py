@@ -292,6 +292,12 @@ class LiveSensorTests(RecoveryFixture):
                 meter = next(item for item in data if item["entity_id"] == eid)
                 self.assertEqual(meter["attributes"]["raw_kwh"], expected)
                 self.assertEqual(meter["attributes"]["history_count"], 1)
+                stats = next(row for row in data if "meter" in row["attributes"])
+                self.assertEqual(stats["attributes"]["meter"]["raw_kwh"], expected)
+                self.assertIn(
+                    b"raw_kwh",
+                    self.hass.states.get(stats["entity_id"]).as_compressed_state_json,
+                )
                 compressed = self.hass.states.get(eid).as_compressed_state_json
                 self.assertIn(eid, json.loads(b"{" + compressed + b"}"))
 
@@ -376,6 +382,7 @@ class LiveSensorTests(RecoveryFixture):
                     )
                     await self.hass.async_block_till_done()
                     self.assertEqual(D(self.hass.states.get(eid).state), 46)
+                    await platform.async_add_entities([entities["statistics"]])
                     await self.check_meter_api(eid)
                 coordinator.last_update_success = False
                 coordinator.async_update_listeners()
@@ -557,3 +564,46 @@ class LiveSensorTests(RecoveryFixture):
             if period == "2026-12":
                 self.assertEqual(data.average_kwh_per_day, 1.29)
                 self.assertEqual(data.forecast_month_kwh, 39.9)
+
+    async def test_meter_updates_without_coordinator_refresh(self):
+        coordinator, entities = await self.entities()
+        stats = entities["statistics"]
+        stats.hass = self.hass
+        self.hass.states.async_set(METER, "10", {"unit_of_measurement": "kWh"})
+        await coordinator.calibration.apply(8)
+        self.hass.states.async_set(METER, "unknown")
+        await self.hass.async_block_till_done()
+        stats.async_write_ha_state = Mock(
+            side_effect=lambda: self.hass.states.async_set(
+                "sensor.fixture", "1", stats.extra_state_attributes
+            )
+        )
+        reads = self.ledger.statistics.await_count
+        await stats.async_added_to_hass()
+        try:
+            for raw, attrs, expected in (
+                ("11", {}, 9),
+                ("11", {"restored": True}, None),
+                ("12", {}, 10),
+                ("unavailable", {}, None),
+                ("13", {}, 11),
+                ("unknown", {}, None),
+            ):
+                self.hass.states.async_set(
+                    METER, raw, {"unit_of_measurement": "kWh", **attrs}
+                )
+                await self.hass.async_block_till_done()
+                state = self.hass.states.get("sensor.fixture")
+                meter = state.attributes["meter"]
+                self.assertEqual(meter["calibrated_kwh"], expected)
+                self.assertEqual(
+                    meter["raw_kwh"], float(raw) if expected is not None else None
+                )
+                self.assertEqual(
+                    meter["calibrated_kwh"], coordinator.calibration.sensor.native_value
+                )
+                self.assertIn(b"raw_kwh", state.as_dict_json)
+                self.assertIn(b"raw_kwh", state.as_compressed_state_json)
+            self.assertEqual(self.ledger.statistics.await_count, reads)
+        finally:
+            await stats.async_internal_will_remove_from_hass()

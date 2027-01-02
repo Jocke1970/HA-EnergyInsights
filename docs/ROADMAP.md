@@ -153,7 +153,12 @@ Released through HACS at `46bc236`. See [b9 runtime verification](HANDOFF.md#b9-
 
 - [x] Add administrator preview and confirmation, signed calibration comparison with positive loss only, immutable event revisions, elapsed-time allocation and separate estimated CE presentation.
 - [x] Add the collapsed bilingual meter panel and synthetic layout, restart and period tests. Inspect HA_Garaget, ZHA and Toolkit and document [external dependencies](METER_SYNC.md).
-- [ ] After approval verify the recovery and dashboard on the Pi, including archive isolation, previous CE revisions, startup and January close. Check actual ZHA status and report freshness.
+- [x] Pi restart verified persistent offset, history, one active adjustment, corrected consumption and CE, full coverage, preserved December partial close and no pending closes or errors. Legacy automation remains disabled.
+
+### 2027.1.0b5 — Meter Synchronization & Diagnostics
+
+- [x] Share live readings, handle unavailable and restored states, show the sync blocker, optional electric Metering warnings and expiry. Exercise signed jumps and interrupted transactions offline.
+- [ ] Verify on the Pi after HACS approval, including REST, WebSocket, startup, actual status evidence, CE revisions and the January close. Confirm manufacturer documentation and Energy Dashboard sources separately.
 - [ ] Keep direct device synchronization blocked until every downstream consumer can exclude a technical jump and an independent physical readback is verified. No changes to HA_Garaget or Device Maintenance are included.
 
 ### Stable — after verification

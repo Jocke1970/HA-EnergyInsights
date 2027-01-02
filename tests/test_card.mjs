@@ -365,3 +365,15 @@ test("meter opens explicitly and separates raw, estimated and revoked entries", 
     assert.doesNotMatch(html(card), /&lt;x&gt;/);
   }
 });
+
+test("meter warnings and fixed precision in both languages", () => {
+  for (const language of ["sv","en"]) {
+    for (const [state,sv,en] of [["both","Kontrollera mätaren · Lågt batteri","Check meter · Low battery"],
+        ["unknown","Okänd","Unknown"],["stale","Inaktuell","Stale"]]) {
+      const card = dashboard({meter:{source:"sensor.meter",raw_kwh:21,diagnostics:{state}}}, "2026-12", language);
+      click(card,"meter");
+      assert.ok(html(card).includes(language==="sv"?sv:en));
+      assert.match(html(card), /21[.,]00 kWh/);
+    }
+  }
+});

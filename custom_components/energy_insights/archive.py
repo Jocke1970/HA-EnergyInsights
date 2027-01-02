@@ -11,6 +11,7 @@ from homeassistant.components.recorder.statistics import get_metadata
 from homeassistant.helpers.storage import Store
 from homeassistant.util.unit_conversion import EnergyConverter, PowerConverter
 
+from . import meter_sync
 from .archive_csv import parse
 from .archive_files import ArchiveError, ArchiveFiles, checksum
 from .archive_month import (
@@ -191,6 +192,15 @@ class MonthlyArchive:
         if await self.store.async_load() != state:
             raise ArchiveError("store_failed")
         self.state = state
+
+    async def _journal_transition(self, transition, *args, **kwargs):
+        """Serialize offline evidence with the close lock. No public sync action."""
+        if transition not in (meter_sync.confirm, meter_sync.observe):
+            raise ValueError("invalid transition")
+        async with self.lock:
+            await self._load()
+            journal = transition(self.state.get("meter_journal", []), *args, **kwargs)
+            await self._save(meter_journal=journal)
 
     async def _recover(self):
         snapshot, ledger = await self.hass.async_add_executor_job(
@@ -451,6 +461,9 @@ class MonthlyArchive:
         pending.sort(key=lambda pair: pair[0] in self.records)
         self.pending_count = sum(k not in self.records for k, _ in pending)
         for key, month in pending:
+            # Even a verified device jump needs separate downstream reconciliation.
+            if any(key >= tx["month"] for tx in self.state.get("meter_journal", [])):
+                raise ArchiveError("meter_sync_unreconciled")
             if key in self.attempted:
                 continue
             self.attempted.add(key)

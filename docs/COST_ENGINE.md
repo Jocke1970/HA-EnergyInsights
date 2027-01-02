@@ -1,4 +1,4 @@
-# Electricity costs in 2027.1.0b4
+# Electricity costs in 2027.1.0b5
 
 ## Enabling the calculation
 
@@ -322,3 +322,9 @@ Intervals are half-open. Cumulative decimal shares use elapsed UTC seconds, incl
 The raw CE daily ledger and revision pointers remain unchanged. After the ordinary meter calculation, the projection prices extra variable usage on a copy, preserving original coverage, fixed charges and demand candidates. A second settlement of the original facts supplies the comparison for `correction_gross_sek`. Negative variable prices can reduce the gross total. An incompatible tariff basis or incomplete required inputs withhold a complete cost. CE applies the existing five-minute cutoff, so the latest part of a correction can appear later. The forecast continues to use completed days.
 
 `measured_kwh` is unchanged. The report adds `manual_kwh` and `corrected_kwh` for affected days or periods. Billed energy follows the agreement. The two average-price sensors divide variable charges by corrected metered usage. Current instantaneous price is independent. Legacy totals and their original price denominators remain unchanged. The statistics entity exposes `manual_energy` with affected local days and `meter` with display and revision history. Neither attribute is recorded. Missing raw readings remain unknown. The chart chooses one energy value per month and retains separate CE and legacy cost sources.
+
+## Meter boundaries in b5
+
+The maintainer verified b4 on Raspberry Pi after restart with one active recovery, full energy and cost coverage and the expected corrected gross cost. Compare measured and corrected quantities at the same CE cutoff. The dashboard can include newer pulses. Never enter the recovery again to remove that timing difference. No private readings are stored in these examples.
+
+Display calibration, Metering status and the offline continuity model never enter CE. Source identity, historical agreements, revisions, prices, demand peaks and the legacy cost path are unchanged. Before any future migration, validate a continuous counter against independent pulse increments and replay CE off-device on both sides of the boundary. Apply the existing manual ledger only once after normalizing measured intervals.

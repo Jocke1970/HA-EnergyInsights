@@ -178,3 +178,9 @@ Observerat i december var 3 150 W den 31 december kl. 18.00. B2 kontrollerar eff
 [Manuella poster](METER_SYNC.md) påverkar visad energi och kostnadsberäkning separat. Arkivet får samma rådata, mätarställningar, legacy-kostnader och Utility Meters som tidigare. En korrigerad månad kan därför visa högre energi i kortet än i den verifierade CSV-raden. Ingen manuell post ingår i CSV:s kontroll av ändpunkter eller dygns- och effektrekord. Decemberpostens kvalitet ändras inte. Korrigeringar skrivs i ett annat Store än arkivjournalen.
 
 Vid ett faktiskt tekniskt räknarhopp måste bokslutet stoppas för separat avstämning. Samma hopp kan finnas både i Recorder och Utility Meters. En manuell energipost får aldrig användas för att dölja en sådan konflikt. Se synkroniseringsproceduren före vidare åtgärd.
+
+## 10. Bokslut och tekniska mätarhopp i b5
+
+Driftkontrollen efter omstart av b4 visade bevarat partiellt decemberbokslut, inga väntande månader eller arkivfel samt fortsatt avstängd legacy-automation. Nästa ordinarie kontroll är 1 februari 2027 tidigast 01.00 lokal tid. Kontrollera januari mot utility-värden och legacy samt att december, säkerhetskopior och tidigare CSV-rader är oförändrade. Lägg inte till den manuella återställningen i råa differenser.
+
+En journalpost i arkivets Store stoppar bokslut från transaktionsmånaden med `meter_sync_unreconciled`, även efter omstart och även om själva räknaren verifierats. Externa konsumenter måste först avstämmas. B5 skapar inga sådana poster i drift och har ingen upplåsning. Testerna använder isolerade Store-filer. Oanmälda externa hopp kan inte automatiskt upptäckas. Följ [spärrproceduren](METER_SYNC.md). CSV har fortsatt 19 kolumner.

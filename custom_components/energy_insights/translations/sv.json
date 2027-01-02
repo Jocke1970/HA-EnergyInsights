@@ -463,6 +463,24 @@
           "name": "Kod från förhandsgranskningen"
         }
       }
+    },
+    "report_meter_status": {
+      "name": "Rapportera mätarstatus",
+      "description": "Registrera en färsk, direkt avläsning av Metering 0x0200.",
+      "fields": {
+        "source": {
+          "name": "Råmätarens entitets-ID"
+        },
+        "status": {
+          "name": "Statusbyte"
+        },
+        "observed_at": {
+          "name": "Avläsningstid med tidszon (ISO 8601)"
+        },
+        "uncached": {
+          "name": "Bekräfta direktläsning utan cache"
+        }
+      }
     }
   },
   "exceptions": {

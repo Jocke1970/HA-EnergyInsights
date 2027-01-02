@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import timedelta
 from typing import override
 
 from homeassistant.components.sensor import (
@@ -15,6 +16,7 @@ from homeassistant.core import callback
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.event import (
+    async_track_point_in_utc_time,
     async_track_state_change_event,
     async_track_time_change,
 )
@@ -138,6 +140,53 @@ class EnergyInsightsStatisticsSensor(
         super().__init__(coordinator)
         self._attr_device_info = _device(coordinator)
 
+    async def async_added_to_hass(self):
+        await super().async_added_to_hass()
+        calibration = self.coordinator.calibration
+        previous = calibration.reading()
+        cancel = None
+
+        @callback
+        def expire(_now):
+            nonlocal cancel
+            cancel = None
+            self.async_write_ha_state()
+
+        @callback
+        def schedule():
+            nonlocal cancel
+            if cancel:
+                cancel()
+                cancel = None
+            if calibration.status:
+                when = dt_util.parse_datetime(
+                    calibration.status["observed_at"]
+                ) + timedelta(days=1)
+                if when > dt_util.utcnow():
+                    cancel = async_track_point_in_utc_time(self.hass, expire, when)
+
+        @callback
+        def cleanup():
+            calibration.on_report = None
+            if cancel:
+                cancel()
+
+        calibration.on_report = schedule
+        schedule()
+        self.async_on_remove(cleanup)
+
+        @callback
+        def changed(event):
+            nonlocal previous
+            current = calibration.reading()
+            if current != previous:
+                previous = current
+                self.async_write_ha_state()
+
+        self.async_on_remove(
+            async_track_state_change_event(self.hass, [calibration.source], changed)
+        )
+
     @property
     @override
     def suggested_object_id(self) -> str:
@@ -164,24 +213,19 @@ class EnergyInsightsStatisticsSensor(
         calibration = getattr(self.coordinator, "calibration", None)
         meter = {}
         if calibration:
-            raw = calibration.raw()
+            raw, offset, calibrated = calibration.reading()
             history = [
                 {"index": i, **event}
                 for i, event in enumerate(calibration.history, 1)
                 if event["source"] == calibration.source
             ]
-            offset = (
-                float(history[-1]["offset_kwh"])
-                if calibration.sensor and history
-                else 0
-            )
             meter = {
                 "source": calibration.source,
                 "raw_kwh": float(raw) if raw is not None else None,
-                "offset_kwh": offset,
-                "calibrated_kwh": float(calibration.sensor.native_value)
-                if raw is not None and calibration.sensor
-                else None,
+                "offset_kwh": float(offset),
+                "calibrated_kwh": float(calibrated) if calibrated is not None else None,
+                "diagnostics": calibration.diagnostics(),
+                "sync_blocker": "external_consumers",
                 "calibrations": history,
                 "corrections": [
                     public(e)

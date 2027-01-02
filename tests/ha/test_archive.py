@@ -957,3 +957,80 @@ class ArchiveTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(cal.sensor.native_value, 105)
         self.assertFalse(ledger.current())
         self.assertEqual(len(cal.history), 1)
+
+    async def test_unresolved_sync_blocks_close_after_restart(self):
+        from custom_components.energy_insights import meter_sync as model
+
+        await self.enable()
+        before = self.target.read_bytes()
+        stamp = NOW - timedelta(hours=2)
+        proposal = model.preview("admin", 12, 10, stamp, stamp, uncached=True)
+        stamp += timedelta(seconds=1)
+        journal = model.confirm(
+            [], proposal, "admin", 12, stamp, stamp, admin=True, uncached=True
+        )
+        await self.archive._journal_transition(
+            model.confirm,
+            proposal,
+            "admin",
+            12,
+            stamp,
+            stamp,
+            admin=True,
+            uncached=True,
+        )
+        with self.assertRaises(ValueError):
+            await self.archive._journal_transition(
+                model.confirm,
+                proposal,
+                "admin",
+                12,
+                stamp,
+                stamp,
+                admin=True,
+                uncached=True,
+            )
+        restarted = self.restart()
+        await restarted.async_refresh(NOW)
+        self.assertEqual(restarted.error, "meter_sync_unreconciled")
+        self.assertEqual(restarted.state["meter_journal"], journal)
+        self.assertEqual(self.target.read_bytes(), before)
+        self.assertEqual(self.source.read_bytes(), ORIGINAL)
+
+    async def test_status_admin_reporting_restart_and_expiry(self):
+        from homeassistant.util import dt as dt_util
+        from custom_components.energy_insights.calibration import (
+            Calibration,
+            register_calibration,
+        )
+
+        self.hass.config_entries = SimpleNamespace(async_entries=lambda _: [self.entry])
+        register_calibration(self.hass)
+        cal = Calibration(self.hass, self.entry, Mock(), None)
+        self.entry.runtime_data = SimpleNamespace(calibration=cal)
+        self.assertEqual(cal.diagnostics()["state"], "unknown")
+        now = dt_util.utcnow()
+        for bits, state in enumerate(("ok", "meter", "battery", "both", "unknown")):
+            data = dict(
+                source=cal.source,
+                status=bits,
+                observed_at=(now - timedelta(seconds=10 - bits)).isoformat(),
+                uncached=True,
+            )
+            await self.hass.services.async_call(
+                "energy_insights", "report_meter_status", data, blocking=True
+            )
+            self.assertEqual(cal.diagnostics()["state"], state)
+        for override in (
+            dict(uncached=False),
+            dict(source="sensor.other"),
+            dict(status=256),
+            dict(observed_at=(now - timedelta(days=1)).isoformat()),
+        ):
+            with self.assertRaises(ServiceValidationError):
+                await cal.report(**(dict(data, observed_at=now.isoformat()) | override))
+        new = Calibration(self.hass, self.entry, Mock(), None)
+        await new.load()
+        self.assertEqual(new.status, cal.status)
+        with patch.object(dt_util, "utcnow", return_value=now + timedelta(days=1)):
+            self.assertEqual(new.diagnostics()["state"], "stale")

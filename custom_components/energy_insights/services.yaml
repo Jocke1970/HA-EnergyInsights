@@ -77,3 +77,27 @@ confirm_energy_correction:
       required: true
       selector:
         text:
+
+report_meter_status:
+  fields:
+    source:
+      required: true
+      selector:
+        entity:
+          domain: sensor
+    status:
+      required: true
+      selector:
+        number:
+          min: 0
+          max: 255
+          step: 1
+          mode: box
+    observed_at:
+      required: true
+      selector:
+        text:
+    uncached:
+      required: true
+      selector:
+        boolean:

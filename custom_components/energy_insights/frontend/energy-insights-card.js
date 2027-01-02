@@ -1,4 +1,4 @@
-const ENERGY_INSIGHTS_CARD_VERSION = "2027.1.0b4";
+const ENERGY_INSIGHTS_CARD_VERSION = "2027.1.0b5";
 
 // A dashboard may still use the old IDs after a registry migration, or vice versa.
 const ENERGY_INSIGHTS_ALIASES = {
@@ -659,7 +659,8 @@ class EnergyInsightsCard extends EnergyInsightsElement {
     const meter = attrs.meter;
     if (!meter?.source) return "";
     const t = this._t.bind(this);
-    const kwh = value => this._unit(value, "kWh", 3);
+    const fixed = (value, unit) => this._valid(value) ? this._formatNumber(value, 2, 2) + " " + unit : "–";
+    const kwh = value => fixed(value, "kWh");
     const adjustments = attrs.manual_energy;
     const history = meter.calibrations || [];
     const latest = history.at(-1);
@@ -668,6 +669,14 @@ class EnergyInsightsCard extends EnergyInsightsElement {
     let body = "";
     if (this._expanded.meter) {
       const changes = meter.corrections || [];
+      const diagnostic = meter.diagnostics || {};
+      const warnings = {
+        ok: "OK",
+        battery: t("Lågt batteri", "Low battery"),
+        meter: t("Kontrollera mätaren", "Check meter"),
+        both: t("Kontrollera mätaren · Lågt batteri", "Check meter · Low battery"),
+        stale: t("Inaktuell", "Stale"),
+      };
       const origins = {
         energy_kwh: t("Manuell", "Manual"),
         average_w: t("Medeleffekt", "Average power"),
@@ -678,11 +687,14 @@ class EnergyInsightsCard extends EnergyInsightsElement {
         this._row(t("Aktiv offset", "Active offset"), kwh(meter.offset_kwh)) +
         this._row(t("Senaste kalibrering", "Last calibration"), this._formatDateTime(latest?.timestamp)) +
         this._row(t("Fysisk synkronisering", "Physical sync"), t("Spärrad", "Blocked")) +
+        this._row(t("Spärrorsak", "Reason"), t("Externa energidifferenser ej säkrade", "External energy deltas unprotected")) +
+        this._row(t("Mätarstatus", "Meter status"), warnings[diagnostic.state] || t("Okänd", "Unknown")) +
+        this._row(t("Senast verifierad", "Last verified"), this._formatDateTime(diagnostic.observed_at)) +
         this._row(t("Uppmätt i perioden", "Measured in period"), kwh(attrs.energy_kwh), "subtotal") +
         this._row(t("Tillägg", "Added energy"), kwh(adjustments?.added_kwh ?? 0)) +
         this._row(t("Korrigerat", "Corrected"), kwh(adjustments?.corrected_kwh ?? attrs.energy_kwh)) +
         this._row(t("Uppskattat tillägg · CE", "Estimated adjustment · CE"),
-          this._unit(attrs.calculated_cost?.correction_gross_sek)) +
+          fixed(attrs.calculated_cost?.correction_gross_sek, "kr")) +
         this._qualityList(t("Mätkälla", "Meter source"), [["ID", meter.source]]) +
         this._qualityList(t("Kalibreringshistorik", "Calibration history"), history.slice().reverse().map(c =>
           ["#" + c.index + " · " + this._formatDateTime(c.timestamp),

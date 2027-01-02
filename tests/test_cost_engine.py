@@ -1425,3 +1425,99 @@ class ManualEnergyTests(unittest.TestCase):
         self.assertEqual(report["billed_kwh"], 1)
         self.assertEqual(report["corrected_kwh"], 2)
         self.assertEqual(report["measured_kwh"], 0)
+
+
+class MeterContinuityTests(unittest.TestCase):
+    def setUp(self):
+        from ei_backend import meter_sync
+
+        self.model = meter_sync
+        self.now = datetime(
+            2026, 12, 31, 23, 59, 57, tzinfo=ZoneInfo("Europe/Stockholm")
+        )
+
+    def step(self, seconds):
+        stamp = self.now + timedelta(seconds=seconds)
+        return stamp, stamp
+
+    def intent(self, target):
+        m = self.model
+        self.proposal = m.preview("user", 100, target, *self.step(0), uncached=True)
+        return m.confirm(
+            [], self.proposal, "user", 100, *self.step(1), admin=True, uncached=True
+        )
+
+    def test_signed_jumps_across_month_boundary(self):
+        m = self.model
+        for target in (93, 107):
+            journal = self.intent(target)
+            op = self.proposal["id"]
+            self.assertEqual(journal[0]["month"], "2026-12")
+            journal = m.observe(
+                journal, op, target, *self.step(2), uncached=True, independent=True
+            )
+            with self.assertRaises(ValueError):
+                m.continuous(target, journal)
+            journal = m.observe(
+                json.loads(json.dumps(journal)),
+                op,
+                target + 1,
+                *self.step(4),
+                uncached=True,
+                independent=True,
+                expected_increment=1,
+            )
+            self.assertEqual(m.continuous(target + 1, journal), 101)
+            self.assertEqual(
+                m.continuous(target + 2, journal) - 100 + D("0.75"), D("2.75")
+            )
+            with self.assertRaises(ValueError):
+                m.observe(
+                    journal,
+                    op,
+                    target + 2,
+                    *self.step(5),
+                    uncached=True,
+                    independent=True,
+                    expected_increment=1,
+                )
+
+    def test_timeout_restart_and_duplicate_confirmation(self):
+        m = self.model
+        pending = json.loads(json.dumps(self.intent(110)))
+        with self.assertRaises(ValueError):
+            m.continuous(110, pending)
+        for previous, user, admin, raw, delay in (
+            (pending, "user", True, 100, 2),
+            ([], "other", True, 100, 2),
+            ([], "user", False, 100, 2),
+            ([], "user", True, 101, 2),
+            ([], "user", True, 100, 130),
+        ):
+            with self.assertRaises(ValueError):
+                m.confirm(
+                    previous,
+                    self.proposal,
+                    user,
+                    raw,
+                    *self.step(delay),
+                    admin=admin,
+                    uncached=True,
+                )
+
+    def test_cached_or_wrong_readback_never_accepted(self):
+        pending = self.intent(110)
+        for raw, fresh, independent in (
+            (110, False, True),
+            (110, True, False),
+            (109, True, True),
+        ):
+            with self.assertRaises(ValueError):
+                self.model.observe(
+                    pending,
+                    self.proposal["id"],
+                    raw,
+                    *self.step(2),
+                    uncached=fresh,
+                    independent=independent,
+                )

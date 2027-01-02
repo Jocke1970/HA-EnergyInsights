@@ -61,3 +61,31 @@ Förslag för separat godkännande i HA_Garaget och Device Maintenance:
 - Återanvänd verifierad ZHA-rapportering i första hand. Visa två diagnostiska problemflaggor. Kontrollera varje bit separat, även vid kombinerade larm. Kräv känd färskhet för friskstatus. En ändrad energimätning bevisar inte att status nyss lästes.
 - Om rapportering saknas, använd en separat, begränsad [ZHA Toolkit attr_read](https://github.com/mdeweerd/zha-toolkit/blob/1e764c55d97de92c1f61ec1bae4241111630067f/custom_components/zha_toolkit/services.yaml#L466) för standardattribut 0x0200. Förslagsvis manuell kontroll eller högst en gång per dygn när enheten är vaken, utan cache. Spara tidsstämpel endast efter lyckad färsk läsning. Undvik täta omförsök.
 - Visa okänt vid timeout, ogiltig enhetstyp eller uteblivet svar och inaktuellt efter den avtalade giltighetstiden. Det rapporterade cachevärdet 0 med `use_cache: true` bekräftar inte aktuell felfri status. Ingen batteriprocent kan härledas ur bitarna.
+
+## B5 — driftläge och beroenden
+
+B4 är nu verifierad efter omstart. Den befintliga återställningen är redan aktiv. Registrera den inte igen. Behåll mjukvaruoffseten. En fysisk justering är fortfarande spärrad. [Tillverkarens PDF via forumet](https://forum.iobroker.net/assets/uploads/files/1650042854600-external-meter-interface-zhemi-101-develco.pdf#page=12) gav HTTP 403. Tillverkarens bitdefinitioner, skrivbehörighet, attribut, skala och aktuell firmware måste bekräftas oberoende innan ett enhetstest ens planeras. Ingen skrivkod ingår.
+
+### Frivillig diagnostik
+
+Administratören kan rapportera en separat verifierad direktavläsning av elektrisk Metering 0x0200. Åtgärden läser inte enheten. Använd aldrig cache, råmätarens uppdateringstid eller ett antaget nollvärde. Ersätt exempelvärdena med verklig källa, heltalsbyte och tidsstämplad observation med tidszon. Rapportera endast efter lyckad läsning.
+
+```yaml
+action: energy_insights.report_meter_status
+data:
+  source: sensor.example_meter
+  status: 3
+  observed_at: "2027-01-03T08:07:06+01:00"
+  uncached: true
+```
+
+B5 kräver rätt källa, högst fem minuters ålder och nyare tid än senast sparat. Tiden gäller observationen, inte när åtgärden körs. Vid avvisad rapport behålls föregående observation med sin ursprungliga tid. Efter 24 timmar visas den som inaktuell. Tidsgränserna är valda för manuell eller gles rapportering. Inga Zigbee-anrop krävs av integrationen.
+
+ZHA 2.5.2 DeviceStatusElectric anger 0 utan larm, 1 mätarkontroll, 2 lågt batteri och 3 båda. Andra bitar ensamma ger okänd status. Hela byten finns kvar för granskning. För Device Maintenance kan separata problemsensorer senare läsa `meter.diagnostics.check_meter` och `low_battery` från statistikentiteten. Kräv tillgänglig entitet, färsk `observed_at` och uttryckligt booleskt värde. Null betyder okänt. Ingen batteriprocent eller extern sensor skapas av b5.
+
+### Kontinuitetsmodell och återstående arbete
+
+1. Skrivskyddad kontroll av samma HA_Garaget-revision som ovan bekräftar även att periodväljaren läser råstatistik och kostnadsserier. Beräkningen av oidentifierad effekt använder momentan effekt. Inventera liveinställningarna i energipanelen, externa exportörer, automationer och statistik-ID separat. De kan inte fastställas från repositoryt ensamt.
+2. Förbered en separat kontinuerlig energikälla i skuggdrift. Efter ett verifierat hopp är kontinuerlig ställning lika med råställning minus summan av signerade tekniska hopp fram till den tidpunkten. Tidigare energi förblir oförändrad. Korrigeringshistoriken tillämpas separat en gång. Flytta efter separat godkännande Recorder-statistikkonsumenter, energipanel, Utility Meters, båda legacy-mallarna, periodväljaren, CE och arkiv till samma avstämda serie med dokumenterad brytpunkt. Kontrollera även att råkanalens egen långtidsstatistik inte bokför hoppet. Utan säker isolering före ändringen kvarstår spärren.
+3. `meter_sync.py` är en isolerad modell för syntetiska tester. Förhandsgranskning och administratörsbekräftelse använder samma identitet och en ny oförändrad avläsning inom två minuter. Modellen kräver högst 30 sekunder gamla observationer. Arkivets lås och verifierade Store-skrivning bevarar operations-ID och osäker fas före tänkbar extern åtgärd. Vid avbrott eller timeout får ingen automatisk upprepning ske. Kräv separat direktavläsning av målet och därefter ett oberoende bekräftat normalt pulsinkrement. Oklara pulser under övergången kräver manuell avstämning.
+4. Före drift krävs en betrodd adapter som verifierar identitet, färskhet, samtidighet, kvittens och oberoende pulser mot hårdvara. Testa strömavbrott och omstart i isolerad miljö. Kontrollera positiva och negativa hopp över dygns- och månadsskiften i varje konsument. Ingen aktiv serie växlas i b5. Ingen tjänst kan starta modellen, återställa offset via synkronisering eller häva arkivspärren. En framtida frigivning kräver separat verifierad avstämning av samtliga konsumenter.

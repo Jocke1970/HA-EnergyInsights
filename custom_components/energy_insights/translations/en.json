@@ -463,6 +463,24 @@
           "name": "Token from the preview"
         }
       }
+    },
+    "report_meter_status": {
+      "name": "Report meter status",
+      "description": "Record a fresh direct reading of Metering 0x0200.",
+      "fields": {
+        "source": {
+          "name": "Raw meter entity ID"
+        },
+        "status": {
+          "name": "Status byte"
+        },
+        "observed_at": {
+          "name": "Reading time with timezone (ISO 8601)"
+        },
+        "uncached": {
+          "name": "Confirm direct uncached reading"
+        }
+      }
     }
   },
   "exceptions": {

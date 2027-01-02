@@ -1,4 +1,12 @@
-# Development handoff — 2027.1.0b4
+# Development handoff — 2027.1.0b5
+
+Development only. [b4](https://github.com/Jocke1970/HA-EnergyInsights/releases/tag/v2027.1.0b4) at 0148ac5 remains the HACS prerelease. The maintainer verified b4 on Raspberry Pi including restart. Calibration offset and history persisted, one recovery remained active without visible duplication, corrected consumption and CE cost matched, both coverages reached 100%. The partial December archive survived with no pending settlements or archive errors. Legacy automation stayed off. Do not repeat the adjustment or reset calibration.
+
+The statistics entity could retain a startup null until coordinator refresh while the calibrated sensor subscribed to source events. Both now share a reading keyed by HA state and calibration history. Check cold start, restored/unavailable transitions, both JSON endpoints, aligned readings and Pi load. Verify the panel in both languages and actual status age. See [safety procedure](METER_SYNC.md). No physical synchronization or device polls. The PDF returned HTTP 403. Only ZHA Electric flags were independently checked.
+
+After separate approval install via HACS only. Recheck CE at its cutoff, historical revisions, invoices, backups, partial December and January settlement from 2027-02-01 01:00 local. Retain all earlier outstanding checks unless verified above.
+
+## Historical b4 development notes
 
 Development only on dev. [b3](https://github.com/Jocke1970/HA-EnergyInsights/releases/tag/v2027.1.0b3) at e100c5a remains the published prerelease. The maintainer reports working JSON serialization, retained calibration history and December partial archive, and disabled legacy writers. The optical pickup detached on January 1. No live adjustment was entered. Keep the existing display offset and check for delayed pulses before counting any loss.
 

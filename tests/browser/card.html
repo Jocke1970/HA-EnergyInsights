@@ -111,6 +111,7 @@ function render({width, dark, status, sections, count=4, language="sv", mixed=fa
   }
   if (meter) {
     data.meter = {source:"sensor.example_meter_long_name", raw_kwh:10245.754, calibrated_kwh:10244.254, offset_kwh:-1.5,
+      diagnostics:{state:"both",observed_at:"2026-12-05T12:15:00Z"},
       calibrations:[{index:1,offset_kwh:"-1.5",raw_kwh:"10000",reference_kwh:"9998.5",timestamp:"2026-12-03T14:00:00Z"}],
       corrections:[{id:"a".repeat(32),active:true,revision:1,kwh:"2",reason:"offline",input:{average_w:"500"},
         start_local:"2026-12-04T10:00:00+01:00",end_local:"2026-12-04T14:00:00+01:00"}]};
